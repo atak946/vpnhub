@@ -69,11 +69,7 @@ pub fn spawn_background_check(app: AppHandle) {
 /// Paketlenmiş uygulamada (kontrol aracı uygulamanın içindeyse) gömülü uzantıyı etkinleştir.
 /// Aynı sürüm zaten etkinse sistem bir şey yapmaz; güncellemeden sonra yenisiyle değiştirir.
 pub fn refresh_bundled_extension() {
-    let bundled = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join(tunnel_client::BUNDLED_NAME)))
-        .is_some_and(|p| p.exists());
-    if !bundled {
+    if tunnel_client::bundled_path().is_none() {
         return;
     }
     std::thread::spawn(|| {

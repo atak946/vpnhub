@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use vpnhub_proto::LogLine;
 
 const ENV_OVERRIDE: &str = "VPNHUB_TUNNELCTL";
-pub const BUNDLED_NAME: &str = "vpnhub-tunnelctl";
+/// Paketlenmiş uygulamada kontrol aracı iç içe bir uygulama olarak durur
+/// (Contents/Helpers/VPNHubNE.app). Ağ uzantısı yetkileri profil ister; macOS profili
+/// sadece kendi paketi olan binary'lere uygular, ayrı bir binary'yi öldürür.
+const BUNDLED_REL: &str = "../Helpers/VPNHubNE.app/Contents/MacOS/VPNHubNE";
 const DEV_PATH: &str = "/Applications/VPNHubNE.app/Contents/MacOS/VPNHubNE";
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -69,12 +72,17 @@ struct ErrorField {
 }
 
 /// Kontrol aracının yolu: env > paket içi > geliştirme kurulumu
+/// Uygulama paketinin içindeki kontrol aracı (varsa)
+pub fn bundled_path() -> Option<PathBuf> {
+    let p = std::env::current_exe().ok()?.parent()?.join(BUNDLED_REL);
+    p.is_file().then_some(p)
+}
+
 pub fn ctl_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(ENV_OVERRIDE).map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
-    let bundled = std::env::current_exe().ok()?.parent()?.join(BUNDLED_NAME);
-    if bundled.is_file() {
+    if let Some(bundled) = bundled_path() {
         return Some(bundled);
     }
     let dev = PathBuf::from(DEV_PATH);

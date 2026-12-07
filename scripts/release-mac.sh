@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Tek parça, Developer ID imzalı VPN Hub.app + DMG üretir:
 #   - Tauri uygulaması (arayüz, kimlik doğrulama)
-#   - Contents/MacOS/vpnhub-tunnelctl: ağ uzantısını yöneten araç (macos-ne/Host)
-#   - Contents/Library/SystemExtensions/com.vpnhub.app.tunnel.systemextension (openconnect gömülü)
-#   - Contents/embedded.provisionprofile: Developer ID profili (ağ uzantısı yetkileri)
+#   - Contents/Helpers/VPNHubNE.app: ağ uzantısını yöneten araç (macos-ne/Host) ve içinde
+#     com.vpnhub.app.tunnel.systemextension (openconnect gömülü). Xcode export'undan imzası ve
+#     profiliyle olduğu gibi gelir: restricted yetkiler (ağ uzantısı) profil ister ve macOS
+#     profili sadece kendi paketindeki binary'ye uygular.
 #
 #   NOTARIZE=1       Apple notary servisine gönder ve staple et (NOTARY_PROFILE, varsayılan NotchHub)
 #   SIGN_IDENTITY    varsayılan: anahtar zincirindeki ilk "Developer ID Application"
@@ -58,17 +59,11 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 APP="$WORK/$APP_NAME"
 ditto "$APP_SRC" "$APP"
-mkdir -p "$APP/Contents/Library/SystemExtensions"
-ditto "$NE_APP/Contents/Library/SystemExtensions/$EXT_NAME" "$APP/Contents/Library/SystemExtensions/$EXT_NAME"
-ditto "$NE_APP/Contents/MacOS/VPNHubNE" "$APP/Contents/MacOS/vpnhub-tunnelctl"
-cp "$NE_APP/Contents/embedded.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+mkdir -p "$APP/Contents/Helpers"
+ditto "$NE_APP" "$APP/Contents/Helpers/VPNHubNE.app"
 
-step "İmzalama (içten dışa; uzantı export'tan imzalı geliyor)"
-# Kontrol aracı, Xcode'un Developer ID için ürettiği yetkileri (ağ uzantısı kurma/yönetme) taşır
-codesign -d --entitlements - --xml "$NE_APP" > "$WORK/tunnelctl.entitlements"
-codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
-  --identifier com.vpnhub.app --entitlements "$WORK/tunnelctl.entitlements" \
-  "$APP/Contents/MacOS/vpnhub-tunnelctl"
+step "İmzalama (iç içe uygulama export'tan imzalı geliyor; sadece dış paket)"
+codesign --verify --deep --strict "$APP/Contents/Helpers/VPNHubNE.app"
 codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 

@@ -70,12 +70,12 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 
 ```
 VPN Hub.app
-├── Contents/MacOS/vpnhub              Tauri (Rust + Vue): arayüz, profiller, kimlik doğrulama
-├── Contents/MacOS/vpnhub-tunnelctl    ağ uzantısını yöneten araç (Swift, JSON sözleşmesi)
-└── Contents/Library/SystemExtensions/
-    └── com.vpnhub.app.tunnel.systemextension
-        ├── PacketTunnelProvider (Swift) + ocglue.c   NEPacketTunnelProvider ↔ libopenconnect
-        └── Frameworks/                                 libopenconnect, gnutls, nettle, …
+├── Contents/MacOS/vpnhub                 Tauri (Rust + Vue): arayüz, profiller, kimlik doğrulama
+└── Contents/Helpers/VPNHubNE.app         ağ uzantısını yöneten araç (Swift, JSON sözleşmesi)
+    └── Contents/Library/SystemExtensions/
+        └── com.vpnhub.app.tunnel.systemextension
+            ├── PacketTunnelProvider (Swift) + ocglue.c   NEPacketTunnelProvider ↔ libopenconnect
+            └── Frameworks/                                 libopenconnect, gnutls, nettle, …
 ```
 
 | Dizin | İçerik |
