@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+.DS_Store
+.claude/
+# macos-ne: xcodegen çıktısı ve derleme
+macos-ne/build/
+macos-ne/VPNHubNE.xcodeproj/
+*.xcarchive
+*.key
+*.key.pub

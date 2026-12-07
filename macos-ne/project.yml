@@ -1,0 +1,55 @@
+# VPN Hub ağ uzantısı ve kontrol aracı. `xcodegen generate` ile .xcodeproj üretilir.
+name: VPNHubNE
+options:
+  bundleIdPrefix: com.vpnhub
+  deploymentTarget:
+    macOS: "13.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: LJMC28775L
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    # Gömülen Homebrew openconnect kütüphaneleri sadece arm64
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: NO
+targets:
+  Host:
+    type: application
+    platform: macOS
+    sources: [Host]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vpnhub.app
+        PRODUCT_NAME: VPNHubNE
+        INFOPLIST_FILE: Host/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Host/Host.entitlements
+    dependencies:
+      - target: Tunnel
+        embed: true
+        codeSign: true
+        copy:
+          destination: plugins
+          subpath: ../Library/SystemExtensions
+  Tunnel:
+    type: system-extension
+    platform: macOS
+    sources: [Tunnel]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vpnhub.app.tunnel
+        # dev-install.sh her kurulumda artırır (sysextd aynı sürümü değiştirmez)
+        CURRENT_PROJECT_VERSION: "3"
+        PRODUCT_NAME: com.vpnhub.app.tunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Tunnel/Tunnel.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Tunnel/Tunnel-Bridging-Header.h
+        HEADER_SEARCH_PATHS: /opt/homebrew/opt/openconnect/include
+        LIBRARY_SEARCH_PATHS: /opt/homebrew/opt/openconnect/lib
+        OTHER_LDFLAGS: -lopenconnect
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      - name: Embed openconnect
+        script: '"$SRCROOT/scripts/embed-openconnect.sh"'
+        basedOnDependencyAnalysis: false

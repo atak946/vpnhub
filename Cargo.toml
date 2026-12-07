@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["proto", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+strip = true
+lto = true

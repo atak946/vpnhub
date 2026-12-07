@@ -1,0 +1,4 @@
+# macOS: `cargo run` / `tauri dev` binary'yi kalıcı bir kimlikle imzalayıp çalıştırır.
+# Böylece Keychain "Her Zaman İzin Ver" izni her derlemede kaybolmaz.
+[target.'cfg(target_os = "macos")']
+runner = "scripts/dev-sign-run.sh"

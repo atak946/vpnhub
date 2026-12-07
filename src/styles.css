@@ -1,0 +1,194 @@
+/* VPN Hub — "Air" teması (RemotePipe ile aynı token'lar): soğuk gri zemin,
+   beyaz kartlar, lacivert pencere bandı, dolgulu kontroller, yaylı hareket. */
+:root {
+  color-scheme: light;
+
+  --bg-primary: #eef1f4;
+  --bg-secondary: #f7f8fa;
+  --bg-surface: #ffffff;
+  --air-strip: #2b3550;
+  --air-field: #e6eaef;
+  --air-field-hover: #dfe4ea;
+  --air-selected: #e3e7ed;
+
+  --accent: #2f6fed;
+  --accent-2: #2560d6;
+  --accent-glow: rgba(47, 111, 237, 0.18);
+
+  --text-primary: #1b2230;
+  --text-secondary: #4f5869;
+  --text-muted: #8a93a3;
+
+  --border-subtle: rgba(20, 32, 56, 0.07);
+  --border-default: rgba(20, 32, 56, 0.11);
+
+  --green: #12b76a;
+  --red: #e5484d;
+  --yellow: #e5a000;
+
+  --hover: rgba(0, 0, 0, 0.045);
+  --pressed: rgba(0, 0, 0, 0.08);
+  --shadow-card: 0 0 0 0.5px var(--border-subtle), 0 1px 2px rgba(15, 25, 45, 0.05);
+  --shadow-card-hover: 0 0 0 0.5px var(--border-default), 0 6px 18px rgba(15, 25, 45, 0.09);
+  --shadow-sheet: 0 24px 60px rgba(20, 30, 55, 0.22), 0 4px 12px rgba(20, 30, 55, 0.08), 0 0 0 0.5px var(--border-default);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 140ms;
+
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
+h1, h2, h3, p { margin: 0; }
+code, pre, .mono { font-family: var(--font-mono); font-size: 12px; }
+code { word-break: break-all; user-select: text; }
+input, textarea, pre, .selectable { user-select: text; -webkit-user-select: text; }
+.muted { color: var(--text-muted); }
+
+/* ── Butonlar ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 15px;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--air-field);
+  transition: background-color var(--dur-fast), transform 120ms var(--ease-out), box-shadow var(--dur-fast);
+}
+.btn:hover:not(:disabled) { background: var(--air-field-hover); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-glow); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+.btn--primary { background: var(--accent); color: #fff; box-shadow: 0 1px 2px rgba(47, 111, 237, 0.35); }
+.btn--primary:hover:not(:disabled) { background: var(--accent-2); box-shadow: 0 3px 10px rgba(47, 111, 237, 0.32); }
+
+.btn--danger { background: color-mix(in srgb, var(--red) 11%, transparent); color: var(--red); }
+.btn--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 17%, transparent); }
+.btn--danger-solid { background: var(--red); color: #fff; }
+.btn--danger-solid:hover:not(:disabled) { background: #d23c41; }
+
+.btn--quiet { background: transparent; color: var(--text-secondary); }
+.btn--quiet:hover:not(:disabled) { background: var(--hover); color: var(--text-primary); }
+
+.btn--link { min-height: 0; padding: 2px 4px; background: none; color: var(--accent); font-weight: 500; }
+.btn--link:hover:not(:disabled) { background: none; text-decoration: underline; }
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.icon-btn:hover { background: var(--hover); color: var(--text-primary); }
+.icon-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+
+/* ── Form alanları ── */
+.field { display: flex; flex-direction: column; gap: 7px; }
+.field__label { font-size: 13px; color: var(--text-secondary); }
+.input {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--air-field);
+  outline: none;
+  transition: background-color var(--dur-fast), box-shadow 160ms var(--ease-out);
+}
+.input::placeholder { color: var(--text-muted); }
+.input:hover { background: var(--air-field-hover); }
+.input:focus { background: #fff; box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-glow); }
+select.input {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%238a93a3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+
+/* ── Sheet (dialog) ── */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(27, 34, 48, 0.28);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: fade-in 220ms ease-out;
+}
+.sheet {
+  width: min(480px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sheet);
+  animation: sheet-pop 300ms var(--ease-spring);
+}
+
+/* Kart kutucuğu (protokol rengi + durum noktası) */
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-pop { from { opacity: 0; transform: scale(0.93) translateY(8px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse-dot { 50% { opacity: 0.35; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+
+/* Menü çubuğu paneli: pencere şeffaf, paneli CSS çizer */
+:root[data-window="panel"],
+:root[data-window="panel"] body { background: transparent; }

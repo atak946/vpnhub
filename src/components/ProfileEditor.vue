@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { api, emptyProfile, PROTOCOLS, protocolTile, type Profile } from "../api";
+import Icon from "./Icon.vue";
+
+const props = defineProps<{ profile: Profile | null }>();
+const emit = defineEmits<{ (e: "close"): void; (e: "saved", p: Profile): void }>();
+
+const form = reactive<Profile>(
+  props.profile
+    ? { ...props.profile, choices: { ...props.profile.choices } }
+    : emptyProfile(),
+);
+const password = ref("");
+const totpSecret = ref("");
+// Listeler textarea'da satır satır düzenlenir
+const routesText = ref(form.routes.join("\n"));
+const domainsText = ref(form.dns_domains.join("\n"));
+const healthHost = ref(form.health_host ?? "");
+const hasAdvanced = !!(form.routes.length || form.dns_domains.length || form.health_host || form.has_totp);
+const showAdvanced = ref(hasAdvanced);
+
+const toList = (text: string) =>
+  text
+    .split(/[\n,]/)
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+const error = ref<string | null>(null);
+const saving = ref(false);
+
+const PLACEHOLDERS: Record<string, string> = {
+  pulse: "vpn.firma.com.tr",
+  nc: "vpn.firma.com.tr/yol",
+  fortinet: "1.2.3.4:10443",
+  gp: "vpn.firma.com",
+  anyconnect: "vpn.firma.com/grup",
+};
+
+const tile = computed(() => protocolTile(form.protocol));
+const savedChoices = computed(() => Object.entries(form.choices ?? {}));
+const protocolChanged = computed(
+  () => !!props.profile && (props.profile.protocol !== form.protocol || props.profile.server !== form.server.trim()),
+);
+
+async function save() {
+  error.value = null;
+  saving.value = true;
+  try {
+    const saved = await api.saveProfile(
+      {
+        ...form,
+        name: form.name.trim(),
+        server: form.server.trim(),
+        username: form.username.trim(),
+        routes: toList(routesText.value),
+        dns_domains: toList(domainsText.value),
+        health_host: healthHost.value.trim() || null,
+      },
+      password.value || null,
+    );
+    if (totpSecret.value.trim()) await api.setTotp(saved.id, totpSecret.value);
+    emit("saved", saved);
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function run(action: () => Promise<void>) {
+  try {
+    await action();
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+const forgetPassword = () =>
+  run(async () => {
+    await api.forgetPassword(form.id);
+    form.has_password = false;
+  });
+const resetCert = () =>
+  run(async () => {
+    await api.resetServercert(form.id);
+    form.servercert = null;
+  });
+const forgetTotp = () =>
+  run(async () => {
+    await api.forgetTotp(form.id);
+    form.has_totp = false;
+  });
+const resetChoices = () =>
+  run(async () => {
+    await api.resetChoices(form.id);
+    form.choices = {};
+  });
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape") emit("close");
+}
+onMounted(() => window.addEventListener("keydown", onKey));
+onUnmounted(() => window.removeEventListener("keydown", onKey));
+</script>
+
+<template>
+  <div class="backdrop" @click.self="emit('close')">
+    <form class="sheet editor" @submit.prevent="save">
+      <header class="editor__head">
+        <div class="tile" :style="{ background: tile.color }">{{ tile.short }}</div>
+        <h2>{{ form.id ? "Profili düzenle" : "Yeni VPN profili" }}</h2>
+        <button type="button" class="icon-btn" title="Kapat (Esc)" @click="emit('close')"><Icon name="x" :size="15" /></button>
+      </header>
+
+      <div class="editor__body">
+        <div class="editor__row">
+          <label class="field">
+            <span class="field__label">Ad</span>
+            <input v-model="form.name" class="input" placeholder="Şirket VPN" required autofocus />
+          </label>
+          <label class="field">
+            <span class="field__label">VPN türü</span>
+            <select v-model="form.protocol" class="input">
+              <option v-for="p in PROTOCOLS" :key="p.value" :value="p.value">{{ p.label }}</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field__label">Sunucu</span>
+          <input
+            v-model="form.server"
+            class="input mono"
+            :placeholder="PLACEHOLDERS[form.protocol] ?? 'vpn.firma.com'"
+            required
+            spellcheck="false"
+          />
+        </label>
+        <p v-if="protocolChanged" class="editor__warn">
+          Sunucu ya da tür değişince kayıtlı sertifika onayı ve seçimler sıfırlanır.
+        </p>
+
+        <div class="editor__row">
+          <label class="field">
+            <span class="field__label">Kullanıcı adı</span>
+            <input v-model="form.username" class="input" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span class="field__label">Şifre</span>
+            <input
+              v-model="password"
+              class="input"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="form.has_password ? 'Kayıtlı — değiştirmek için yaz' : 'Boşsa her seferinde sorulur'"
+            />
+          </label>
+        </div>
+
+        <button type="button" class="advanced-toggle" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">
+          <Icon name="settings" :size="14" />
+          Gelişmiş: split tunnel, DNS, sağlık kontrolü, otomatik kod
+          <span class="advanced-toggle__chev">{{ showAdvanced ? "−" : "+" }}</span>
+        </button>
+
+        <div v-if="showAdvanced" class="advanced">
+          <div class="editor__row">
+            <label class="field">
+              <span class="field__label">Sadece bu ağlar VPN'den geçsin</span>
+              <textarea v-model="routesText" class="input mono" rows="3" spellcheck="false" placeholder="10.0.0.0/8&#10;192.168.50.0/24" />
+              <span class="field__hint">Boşsa sunucunun belirlediği gibi (genelde tüm trafik).</span>
+            </label>
+            <label class="field">
+              <span class="field__label">Bu alan adları VPN DNS'inden</span>
+              <textarea v-model="domainsText" class="input mono" rows="3" spellcheck="false" placeholder="corp.local&#10;intranet.firma.com.tr" />
+              <span class="field__hint">Doluysa diğer adresler kendi DNS'inden çözülür.</span>
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field__label">Sağlık kontrolü adresi</span>
+            <input v-model="healthHost" class="input mono" spellcheck="false" placeholder="10.0.0.1 ya da intranet.corp.local" />
+            <span class="field__hint">Bağlıyken 20 sn'de bir ping atılır; tünel açık ama iç ağa erişilemiyorsa uyarır.</span>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Authenticator anahtarı (TOTP)</span>
+            <input
+              v-model="totpSecret"
+              class="input mono"
+              type="password"
+              autocomplete="off"
+              :placeholder="form.has_totp ? 'Kayıtlı — değiştirmek için yapıştır' : 'Base32 anahtar ya da otpauth:// adresi'"
+            />
+            <span class="field__hint field__hint--warn">
+              Kod otomatik üretilir, telefon gerekmez. Bu, ikinci faktörü bu Mac'e taşır; şirket politikana uygun olduğundan emin ol.
+            </span>
+          </label>
+        </div>
+
+        <ul v-if="form.id && (form.has_password || form.has_totp || form.servercert || savedChoices.length)" class="saved">
+          <li v-if="form.has_password">
+            <Icon name="lock" :size="14" />
+            <span>Şifre macOS Keychain'de</span>
+            <button type="button" class="btn btn--link" @click="forgetPassword">Unut</button>
+          </li>
+          <li v-if="form.has_totp">
+            <Icon name="key" :size="14" />
+            <span>TOTP anahtarı Keychain'de · kod otomatik</span>
+            <button type="button" class="btn btn--link" @click="forgetTotp">Unut</button>
+          </li>
+          <li v-for="[k, v] in savedChoices" :key="k">
+            <Icon name="check" :size="14" />
+            <span>{{ k }}: <code>{{ v }}</code></span>
+            <button type="button" class="btn btn--link" @click="resetChoices">Sıfırla</button>
+          </li>
+          <li v-if="form.servercert">
+            <Icon name="shield" :size="14" />
+            <span class="saved__cert">Onaylı sertifika <code>{{ form.servercert }}</code></span>
+            <button type="button" class="btn btn--link" @click="resetCert">Sıfırla</button>
+          </li>
+        </ul>
+
+        <p v-if="error" class="editor__error">{{ error }}</p>
+      </div>
+
+      <footer class="editor__foot">
+        <button type="button" class="btn" @click="emit('close')">Vazgeç</button>
+        <button type="submit" class="btn btn--primary" :disabled="saving">{{ saving ? "Kaydediliyor…" : "Kaydet" }}</button>
+      </footer>
+    </form>
+  </div>
+</template>
+
+<style scoped>
+.editor { width: min(540px, 100%); }
+.editor__head { display: flex; align-items: center; gap: 12px; padding: 18px 16px 6px 20px; }
+.editor__head h2 { flex: 1; font-size: 16px; font-weight: 600; }
+.editor__body { display: flex; flex-direction: column; gap: 14px; padding: 12px 20px 18px; }
+.editor__row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.editor__warn { margin-top: -6px; font-size: 12.5px; color: #9a6a00; }
+.editor__error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+
+.field__hint { font-size: 12px; color: var(--text-muted); }
+.field__hint--warn { color: #9a6a00; }
+textarea.input { resize: vertical; min-height: 64px; line-height: 1.5; }
+
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 2px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.advanced-toggle:hover { color: var(--text-primary); }
+.advanced-toggle__chev { margin-left: auto; font-size: 16px; color: var(--text-muted); }
+.advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 0.5px var(--border-default);
+  animation: step-in 240ms var(--ease-spring);
+}
+@keyframes step-in { from { opacity: 0; transform: translateY(4px); } }
+
+.saved {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 0;
+  padding: 4px 12px;
+  border-radius: 10px;
+  list-style: none;
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 0.5px var(--border-default);
+}
+.saved li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.saved li + li { border-top: 0.5px solid var(--border-subtle); }
+.saved li > svg { color: var(--green); flex-shrink: 0; }
+.saved li > span { flex: 1; min-width: 0; }
+.saved__cert { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saved code { font-size: 11.5px; }
+
+.editor__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 0.5px solid var(--border-default);
+  background: var(--bg-secondary);
+}
+</style>

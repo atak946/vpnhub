@@ -1,0 +1,139 @@
+#include "ocglue.h"
+
+#include <openconnect.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+struct ocg_session {
+    struct openconnect_info *vpn;
+    ocg_log_fn log;
+    void *ctx;
+    char *servercert;
+    int cmd_fd;
+    const struct oc_ip_info *ip;
+};
+
+#define RECONNECT_TIMEOUT_SECS 300
+#define RECONNECT_INTERVAL_SECS 10
+#define DTLS_ATTEMPT_PERIOD_SECS 60
+#define LOG_LINE_MAX 1024
+
+static void progress_cb(void *priv, int level, const char *fmt, ...) {
+    struct ocg_session *s = priv;
+    if (!s->log || level > PRG_INFO) return;
+    char line[LOG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    size_t n = strlen(line);
+    while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+    s->log(s->ctx, level, line);
+}
+
+/// Sertifika CA ile doğrulanamadığında çağrılır: sadece bilinen parmak izi kabul
+static int validate_cb(void *priv, const char *reason) {
+    struct ocg_session *s = priv;
+    (void)reason;
+    return openconnect_check_peer_cert_hash(s->vpn, s->servercert) == 0 ? 0 : 1;
+}
+
+/// Cookie verildiği için form beklenmez; gelirse reddet
+static int auth_form_cb(void *priv, struct oc_auth_form *form) {
+    (void)priv;
+    (void)form;
+    return OC_FORM_RESULT_ERR;
+}
+
+static void fail(char *err, int errlen, const char *msg) {
+    if (err && errlen > 0) snprintf(err, (size_t)errlen, "%s", msg);
+}
+
+ocg_session *ocg_connect(const char *protocol, const char *url, const char *cookie,
+                         const char *servercert, ocg_log_fn log, void *ctx,
+                         char *err, int errlen) {
+    if (!protocol || !url || !cookie || !servercert || !*servercert) {
+        fail(err, errlen, "eksik bağlantı bilgisi");
+        return NULL;
+    }
+    openconnect_init_ssl();
+    struct ocg_session *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->log = log;
+    s->ctx = ctx;
+    s->cmd_fd = -1;
+    s->servercert = strdup(servercert);
+    s->vpn = openconnect_vpninfo_new("VPN Hub", validate_cb, NULL, auth_form_cb, progress_cb, s);
+    if (!s->vpn || !s->servercert) {
+        fail(err, errlen, "openconnect başlatılamadı");
+        ocg_free(s);
+        return NULL;
+    }
+    // Sistem CA deposuna güvenme: tek güven kaynağı parmak izi (validate_cb)
+    openconnect_set_system_trust(s->vpn, 0);
+    s->cmd_fd = openconnect_setup_cmd_pipe(s->vpn);
+    if (openconnect_set_protocol(s->vpn, protocol) ||
+        openconnect_parse_url(s->vpn, url) ||
+        openconnect_set_cookie(s->vpn, cookie)) {
+        fail(err, errlen, "geçersiz protokol, adres ya da cookie");
+        ocg_free(s);
+        return NULL;
+    }
+    if (openconnect_make_cstp_connection(s->vpn)) {
+        fail(err, errlen, "sunucuya tünel bağlantısı kurulamadı");
+        ocg_free(s);
+        return NULL;
+    }
+    if (openconnect_get_ip_info(s->vpn, &s->ip, NULL, NULL) || !s->ip) {
+        fail(err, errlen, "sunucu IP bilgisi göndermedi");
+        ocg_free(s);
+        return NULL;
+    }
+    return s;
+}
+
+const char *ocg_ip4_addr(ocg_session *s) { return s->ip ? s->ip->addr : NULL; }
+const char *ocg_ip4_netmask(ocg_session *s) { return s->ip ? s->ip->netmask : NULL; }
+int ocg_mtu(ocg_session *s) { return s->ip ? s->ip->mtu : 0; }
+const char *ocg_domain(ocg_session *s) { return s->ip ? s->ip->domain : NULL; }
+const char *ocg_gateway_addr(ocg_session *s) { return s->ip ? s->ip->gateway_addr : NULL; }
+
+const char *ocg_dns(ocg_session *s, int i) {
+    return (s->ip && i >= 0 && i < 3) ? s->ip->dns[i] : NULL;
+}
+
+static const char *nth(struct oc_split_include *l, int i) {
+    for (; l && i > 0; i--) l = l->next;
+    return l ? l->route : NULL;
+}
+
+const char *ocg_split_include(ocg_session *s, int i) { return s->ip ? nth(s->ip->split_includes, i) : NULL; }
+const char *ocg_split_dns(ocg_session *s, int i) { return s->ip ? nth(s->ip->split_dns, i) : NULL; }
+
+int ocg_attach_tun(ocg_session *s, int fd) {
+    if (openconnect_setup_tun_fd(s->vpn, fd)) return -1;
+    // ESP/DTLS kurulamazsa TLS üzerinden devam eder; hata sayılmaz
+    openconnect_setup_dtls(s->vpn, DTLS_ATTEMPT_PERIOD_SECS);
+    return 0;
+}
+
+int ocg_run(ocg_session *s) {
+    return openconnect_mainloop(s->vpn, RECONNECT_TIMEOUT_SECS, RECONNECT_INTERVAL_SECS);
+}
+
+void ocg_cancel(ocg_session *s) {
+    if (s && s->cmd_fd >= 0) {
+        char cmd = OC_CMD_CANCEL;
+        (void)write(s->cmd_fd, &cmd, 1);
+    }
+}
+
+void ocg_free(ocg_session *s) {
+    if (!s) return;
+    if (s->vpn) openconnect_vpninfo_free(s->vpn); // cmd pipe'ı da kapatır
+    free(s->servercert);
+    free(s);
+}
