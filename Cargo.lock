@@ -4533,7 +4533,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vpnhub"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hmac",
  "keyring",
@@ -4554,14 +4554,14 @@ dependencies = [
 
 [[package]]
 name = "vpnhub-proto"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "vpnhub-service"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
