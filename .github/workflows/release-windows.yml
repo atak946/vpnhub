@@ -21,6 +21,10 @@ env:
   WINTUN_VERSION: "0.14.1"
   # openconnect/vpnc-scripts: Windows betiği (Homebrew'un da kullandığı sabit commit)
   VPNC_SCRIPTS_COMMIT: ce9e961bd0f6b867e1c7c35f78f6fb973f6ff101
+  # MSYS2 ve Fedora openconnect'i Windows için paketlemiyor: kaynaktan derlenir.
+  # SHA256, Homebrew'un openconnect tarifindeki kayıtla aynı.
+  OPENCONNECT_VERSION: "9.21"
+  OPENCONNECT_SHA256: 5b32369467db6e5f317aa1ed12cfcbb81ed00bdbc765450b6bfcbdc300944a58
 
 jobs:
   windows:
@@ -48,25 +52,38 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-openconnect
+          install: >-
+            base-devel
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gnutls
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-lz4
 
-      - name: openconnect ve DLL'leri topla
+      - name: openconnect'i kaynaktan derle ve DLL'leri topla
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          dest="$(cygpath -u "$GITHUB_WORKSPACE")/windows-deps/openconnect"
-          mkdir -p "$dest"
-          oc="$(command -v openconnect)"
-          cp "$oc" "$dest/"
-          # Sadece MSYS2'nin getirdiği DLL'ler (Windows sistem DLL'leri hariç)
-          ldd "$oc" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | while read -r dll; do cp "$dll" "$dest/"; done
-          script="$(pacman -Ql mingw-w64-ucrt-x86_64-openconnect | awk '{print $2}' | grep -iE 'vpnc-script.*\.js$' | head -1 || true)"
-          if [ -n "$script" ]; then
-            cp "$script" "$dest/vpnc-script-win.js"
-          else
-            curl -fsSL "https://gitlab.com/openconnect/vpnc-scripts/-/raw/${VPNC_SCRIPTS_COMMIT}/vpnc-script.js" -o "$dest/vpnc-script-win.js"
-          fi
-          openconnect --version | head -1
+          root="$(cygpath -u "$GITHUB_WORKSPACE")"
+          dest="$root/windows-deps/openconnect"
+          mkdir -p "$dest" /tmp/oc && cd /tmp/oc
+          curl -fsSLO "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VERSION}.tar.gz"
+          echo "${OPENCONNECT_SHA256}  openconnect-${OPENCONNECT_VERSION}.tar.gz" | sha256sum -c -
+          tar xzf "openconnect-${OPENCONNECT_VERSION}.tar.gz" && cd "openconnect-${OPENCONNECT_VERSION}"
+          ./configure --disable-nls --with-gnutls --without-libproxy --without-stoken \
+            --without-libpcsclite --without-gssapi --without-libpskc --without-libtpm2 \
+            --with-vpnc-script=vpnc-script-win.js
+          make -j"$(nproc)"
+          # libtool sarmalayıcısı değil gerçek exe ve DLL
+          cp .libs/openconnect.exe "$dest/"
+          cp .libs/libopenconnect-5.dll "$dest/" 2>/dev/null || cp .libs/libopenconnect*.dll "$dest/"
+          # MSYS2'den gelen bağımlılıklar (Windows sistem DLL'leri hariç)
+          for f in "$dest"/openconnect.exe "$dest"/libopenconnect*.dll; do
+            ldd "$f" | awk '$3 ~ /^\/ucrt64\// {print $3}'
+          done | sort -u | while read -r dll; do cp "$dll" "$dest/"; done
+          curl -fsSL "https://gitlab.com/openconnect/vpnc-scripts/-/raw/${VPNC_SCRIPTS_COMMIT}/vpnc-script-win.js" -o "$dest/vpnc-script-win.js"
+          PATH="$dest:$PATH" "$dest/openconnect.exe" --version | head -1
           ls -la "$dest"
 
       - name: wintun (imza doğrulamalı)

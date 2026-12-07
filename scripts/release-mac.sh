@@ -85,7 +85,8 @@ fi
 
 step "Güncelleme paketi (latest.json)"
 UPDATE_TAR="$WORK/VPN-Hub-$VERSION-arm64.app.tar.gz"
-tar -czf "$UPDATE_TAR" -C "$WORK" "$APP_NAME"
+# macOS tar genişletilmiş öznitelikleri ._* dosyaları olarak ekler; güncelleyici açamaz
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$UPDATE_TAR" -C "$WORK" "$APP_NAME"
 npx tauri signer sign --private-key-path "$UPDATER_KEY" "$UPDATE_TAR" >/dev/null
 SIGNATURE="$(cat "$UPDATE_TAR.sig")"
 node -e '
