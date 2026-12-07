@@ -185,8 +185,19 @@ fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     let _ = app.emit_to(PANEL_LABEL, "panel-shown", ());
 }
 
+/// macOS: ana pencere açıkken Dock'ta görün, kapalıyken sadece menü çubuğunda kal
+#[cfg(target_os = "macos")]
+fn set_dock_visible(app: &AppHandle, visible: bool) {
+    let policy = if visible { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+    let _ = app.set_activation_policy(policy);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_dock_visible(_app: &AppHandle, _visible: bool) {}
+
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN_LABEL) {
+        set_dock_visible(app, true);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -772,6 +783,9 @@ pub fn run() {
                 WindowEvent::CloseRequested { api, .. } => {
                     let _ = window.hide();
                     api.prevent_close();
+                    if window.label() == MAIN_LABEL {
+                        set_dock_visible(window.app_handle(), false);
+                    }
                 }
                 // Panel, dışına tıklanınca kapanır
                 WindowEvent::Focused(false) if window.label() == PANEL_LABEL => hide_panel(window.app_handle()),
@@ -805,6 +819,15 @@ pub fn run() {
             forget_totp,
             get_health,
         ])
-        .run(tauri::generate_context!())
-        .expect("VPN Hub başlatılamadı");
+        .build(tauri::generate_context!())
+        .expect("VPN Hub başlatılamadı")
+        .run(|app, event| {
+            // Finder/Dock/Spotlight'tan tekrar açılınca (uygulama zaten çalışırken) pencereyi göster
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
