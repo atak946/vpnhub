@@ -71,6 +71,8 @@ jobs:
           curl -fsSLO "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VERSION}.tar.gz"
           echo "${OPENCONNECT_SHA256}  openconnect-${OPENCONNECT_VERSION}.tar.gz" | sha256sum -c -
           tar xzf "openconnect-${OPENCONNECT_VERSION}.tar.gz" && cd "openconnect-${OPENCONNECT_VERSION}"
+          # Güncel MinGW-w64'te sec_api/ başlıkları yok; içerikleri stdlib.h'de
+          sed -i 's|#include <sec_api/stdlib_s.h>|#include <stdlib.h>|' compat.c
           ./configure --disable-nls --with-gnutls --without-libproxy --without-stoken \
             --without-libpcsclite --without-gssapi --without-libpskc --without-libtpm2 \
             --with-vpnc-script=vpnc-script-win.js
