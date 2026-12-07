@@ -18,9 +18,60 @@ pub fn tunnel_stats() -> Option<TunnelStats> {
     Some(TunnelStats { iface, ip, rx_bytes, tx_bytes })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn tunnel_stats() -> Option<TunnelStats> {
     None
+}
+
+/// Windows: VPN Hub hizmetinin açtığı wintun arayüzü bu adla oluşturulur
+#[cfg(windows)]
+const WINDOWS_TUNNEL_ALIAS: &str = "VPNHub";
+
+/// Windows: arayüz tablosunda adı "VPNHub" olan satır (64 bit sayaçlar) + IPv4 adresi
+#[cfg(windows)]
+pub fn tunnel_stats() -> Option<TunnelStats> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfTable2, GetUnicastIpAddressTable, MIB_IF_TABLE2, MIB_UNICASTIPADDRESS_TABLE,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    // SAFETY: GetIfTable2 tabloyu ayırır; aşağıda FreeMibTable ile serbest bırakılır.
+    if unsafe { GetIfTable2(&mut table) } != 0 || table.is_null() {
+        return None;
+    }
+    // SAFETY: tablo NumEntries satır içerir (değişken uzunluklu dizi).
+    let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+    let found = rows.iter().find_map(|row| {
+        let len = row.Alias.iter().position(|&c| c == 0).unwrap_or(row.Alias.len());
+        let alias = String::from_utf16_lossy(&row.Alias[..len]);
+        // SAFETY: NET_LUID_LH birleşiminin Value alanı her zaman geçerli bir u64'tür.
+        (alias == WINDOWS_TUNNEL_ALIAS).then(|| (unsafe { row.InterfaceLuid.Value }, row.InOctets, row.OutOctets))
+    });
+    // SAFETY: GetIfTable2'den gelen tablo, bir kez serbest bırakılıyor.
+    unsafe { FreeMibTable(table.cast()) };
+    let (luid, rx_bytes, tx_bytes) = found?;
+
+    let mut addrs: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+    // SAFETY: aynı ayırma/serbest bırakma sözleşmesi.
+    let ip = if unsafe { GetUnicastIpAddressTable(AF_INET, &mut addrs) } == 0 && !addrs.is_null() {
+        // SAFETY: tablo NumEntries satır içerir.
+        let rows = unsafe { std::slice::from_raw_parts((*addrs).Table.as_ptr(), (*addrs).NumEntries as usize) };
+        let ip = rows.iter().find_map(|r| {
+            // SAFETY: AF_INET tablosunda adresler SOCKADDR_IN; LUID Value her zaman geçerli.
+            unsafe {
+                (r.InterfaceLuid.Value == luid).then(|| {
+                    std::net::Ipv4Addr::from(u32::from_be(r.Address.Ipv4.sin_addr.S_un.S_addr)).to_string()
+                })
+            }
+        });
+        // SAFETY: GetUnicastIpAddressTable'dan gelen tablo.
+        unsafe { FreeMibTable(addrs.cast()) };
+        ip
+    } else {
+        None
+    };
+    Some(TunnelStats { iface: WINDOWS_TUNNEL_ALIAS.into(), ip: ip.unwrap_or_default(), rx_bytes, tx_bytes })
 }
 
 /// IPv4 adresi olan ilk utun arayüzü. Sistemin kendi utun'ları sadece IPv6 link-local taşır.

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { api, emptyProfile, PROTOCOLS, protocolTile, type Profile } from "../api";
 import Icon from "./Icon.vue";
+import { text } from "../platform";
 
 const props = defineProps<{ profile: Profile | null }>();
 const emit = defineEmits<{ (e: "close"): void; (e: "saved", p: Profile): void }>();
@@ -201,12 +202,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <ul v-if="form.id && (form.has_password || form.has_totp || form.servercert || savedChoices.length)" class="saved">
           <li v-if="form.has_password">
             <Icon name="lock" :size="14" />
-            <span>Şifre macOS Keychain'de</span>
+            <span>Şifre {{ text.secretStore }}</span>
             <button type="button" class="btn btn--link" @click="forgetPassword">Unut</button>
           </li>
           <li v-if="form.has_totp">
             <Icon name="key" :size="14" />
-            <span>TOTP anahtarı Keychain'de · kod otomatik</span>
+            <span>TOTP anahtarı {{ text.secretStore }} · kod otomatik</span>
             <button type="button" class="btn btn--link" @click="forgetTotp">Unut</button>
           </li>
           <li v-for="[k, v] in savedChoices" :key="k">

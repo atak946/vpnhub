@@ -10,3 +10,6 @@ macos-ne/VPNHubNE.xcodeproj/
 *.xcarchive
 *.key
 *.key.pub
+# Windows paketi: CI doldurur
+windows-deps/
+src-tauri/binaries/

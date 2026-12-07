@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { api, type AppSettings } from "../api";
 import Icon from "./Icon.vue";
+import { isWindows, text } from "../platform";
 
 const emit = defineEmits<{ (e: "close"): void }>();
 
@@ -11,15 +12,17 @@ const error = ref<string | null>(null);
 const saving = ref(false);
 const recording = ref(false);
 
-/** "Alt+Super+V" -> "⌥⌘V" */
+/** macOS: "Alt+Super+V" -> "⌥⌘V"; Windows: "Control+Alt+V" -> "Ctrl+Alt+V" */
 const shortcutLabel = computed(() => {
   const s = settings.value?.shortcut ?? "";
   if (!s) return "Kapalı";
-  const map: Record<string, string> = { Alt: "⌥", Super: "⌘", Control: "⌃", Shift: "⇧", CmdOrCtrl: "⌘" };
-  return s
-    .split("+")
-    .map((k) => map[k] ?? k.replace(/^Key/, ""))
-    .join("");
+  const keys = s.split("+");
+  if (isWindows) {
+    const win: Record<string, string> = { Control: "Ctrl", Super: "Win", CmdOrCtrl: "Ctrl" };
+    return keys.map((k) => win[k] ?? k.replace(/^Key/, "")).join("+");
+  }
+  const mac: Record<string, string> = { Alt: "⌥", Super: "⌘", Control: "⌃", Shift: "⇧", CmdOrCtrl: "⌘" };
+  return keys.map((k) => mac[k] ?? k.replace(/^Key/, "")).join("");
 });
 
 async function persist(patch: Partial<AppSettings>) {
@@ -105,7 +108,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <label class="row">
           <div>
             <strong>Oturum açılışında başlat</strong>
-            <p>Mac açılınca VPN Hub menü çubuğunda hazır olur.</p>
+            <p>Bilgisayar açılınca VPN Hub {{ text.trayHere }} hazır olur.</p>
           </div>
           <input
             type="checkbox"
@@ -144,7 +147,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
         <div class="row">
           <div>
             <strong>Paneli açan kısayol</strong>
-            <p>Her yerden menü çubuğu panelini açar.</p>
+            <p>Her yerden {{ text.trayPanel }} açar.</p>
           </div>
           <div class="shortcut">
             <button type="button" class="shortcut__key" :class="{ 'is-recording': recording }" @click="recording = !recording">

@@ -29,3 +29,16 @@ bağımlılıklarının lisansları `Cargo.lock` ve `package-lock.json` içindek
 
 Kimlik doğrulama, kullanıcının bilgisayarındaki `openconnect` komutuyla yapılır (pakete dahil değildir).
 Juniper/Pulse "Host Checker" için openconnect'in `tncc-emulate.py` betiği kullanılır (openconnect ile gelir).
+
+## Windows paketi
+
+Windows kurucusu `openconnect\` klasörüne aşağıdakileri koyar. Bunlar değiştirilmeden dağıtılır.
+
+| Bileşen | Lisans | Kaynak |
+|---|---|---|
+| OpenConnect (`openconnect.exe`, `libopenconnect-5.dll`) — MSYS2 UCRT64 paketi | LGPL-2.1 | https://packages.msys2.org/base/mingw-w64-openconnect |
+| MSYS2 paketinin DLL bağımlılıkları (GnuTLS, Nettle, GMP, p11-kit, libtasn1, libidn2, libunistring, gettext/libintl, libiconv, libxml2, zlib, lz4, libwinpthread vb.; tam liste kurulumdaki DLL'lerdir) | Her biri kendi lisansıyla: çoğu LGPL, bir kısmı MIT/BSD/zlib | https://packages.msys2.org |
+| Wintun (`wintun.dll`, WireGuard LLC tarafından imzalı) | Wintun Prebuilt Binaries License: değiştirilmemiş DLL'in yazılımla birlikte dağıtımına izin verir | https://www.wintun.net |
+| `vpnc-script-win.js` (openconnect/vpnc-scripts) | GPL-2.0-or-later (ayrı betik olarak çalıştırılır) | https://gitlab.com/openconnect/vpnc-scripts |
+
+LGPL kapsamındaki DLL'ler ayrı dosyalardır ve değiştirilmiş sürümleriyle yer değiştirilebilir.

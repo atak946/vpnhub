@@ -22,7 +22,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 hmac = "0.12"
 sha1 = "0.10"
-tauri-plugin-updater = "2"
+# Sistem TLS'i (macOS Security.framework, Windows SChannel): rustls/ring C derleyicisi istemez
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 tauri-plugin-process = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -30,3 +31,11 @@ keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 keyring = { version = "3" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+] }

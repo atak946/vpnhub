@@ -1,5 +1,7 @@
 mod auth;
 mod health;
+// Eski macOS root helper'ının temizliği; Windows'ta karşılığı yok
+#[cfg_attr(not(target_os = "macos"), path = "legacy_stub.rs")]
 mod legacy;
 mod profiles;
 mod settings;
@@ -7,6 +9,8 @@ mod stats;
 mod totp;
 mod tray_icon;
 mod updater;
+// macOS: ağ uzantısı kontrol aracı; Windows: VPN Hub hizmetinin named pipe istemcisi (aynı API)
+#[cfg_attr(windows, path = "tunnel_client_win.rs")]
 mod tunnel_client;
 mod watch;
 
@@ -152,7 +156,21 @@ fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
         Some(r) => {
             let pos = r.position.to_physical::<f64>(scale);
             let size = r.size.to_physical::<f64>(scale);
-            Some((pos.x + size.width / 2.0 - PANEL_WIDTH * scale / 2.0, pos.y + size.height + PANEL_GAP * scale))
+            let x = pos.x + size.width / 2.0 - PANEL_WIDTH * scale / 2.0;
+            // İkon ekranın alt yarısındaysa (Windows görev çubuğu) panel ikonun üstünde açılır
+            let screen_mid = w
+                .monitor_from_point(pos.x, pos.y)
+                .ok()
+                .flatten()
+                .map(|m| m.position().y as f64 + m.size().height as f64 / 2.0);
+            let below = screen_mid.is_none_or(|mid| pos.y < mid);
+            let y = if below {
+                pos.y + size.height + PANEL_GAP * scale
+            } else {
+                let height = w.outer_size().map(|s| s.height as f64).unwrap_or(0.0);
+                pos.y - height - PANEL_GAP * scale
+            };
+            Some((x, y))
         }
         None => w.primary_monitor().ok().flatten().map(|m| {
             let (mp, ms) = (m.position(), m.size());
@@ -346,7 +364,7 @@ fn rebuild_tray(app: &AppHandle) {
         Some(VpnState::Connecting | VpnState::Disconnecting) => TrayGlyph::Busy,
         _ => TrayGlyph::Off,
     };
-    let _ = tray.set_icon_templated(Some(tray_icon::render(glyph)));
+    let _ = tray_icon::apply(&tray, glyph);
 }
 
 fn build_menu(app: &AppHandle, profiles: &[Profile], status: Option<&Status>) -> tauri::Result<Menu<tauri::Wry>> {
@@ -726,7 +744,7 @@ pub fn run() {
                         toggle_panel(tray.app_handle(), Some(rect));
                     }
                 });
-            tray = tray.icon_templated(tray_icon::render(TrayGlyph::Off));
+            tray = tray_icon::with_initial(tray, TrayGlyph::Off);
             tray.build(app)?;
             build_panel(&handle)?;
 

@@ -71,6 +71,98 @@ pub fn validate_domain(s: &str) -> Result<(), String> {
     }
 }
 
+/// Windows: uygulama <-> tünel servisi (`vpnhub-service`, LocalSystem) protokolü.
+/// Named pipe üzerinden satır başına bir JSON. Platformdan bağımsız derlenir.
+pub mod pipe {
+    use serde::{Deserialize, Serialize};
+
+    use crate::{parse_cidr, validate_domain, LogLine, Status, ALLOWED_PROTOCOLS, MAX_DNS_DOMAINS, MAX_ROUTES};
+
+    pub const PIPE_NAME: &str = r"\\.\pipe\vpnhub-tunnel";
+    pub const PROTO_VERSION: u32 = 1;
+
+    const MAX_URL: usize = 512;
+    const MAX_COOKIE: usize = 16 * 1024;
+    const MAX_FIELD: usize = 256;
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(tag = "cmd", rename_all = "snake_case")]
+    pub enum Request {
+        Ping,
+        Status,
+        Connect(ConnectParams),
+        Disconnect,
+        Logs { since: u64 },
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum Response {
+        Pong { version: u32 },
+        Status(Status),
+        Logs { lines: Vec<LogLine> },
+        Ok,
+        Error { message: String },
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ConnectParams {
+        pub profile_id: String,
+        pub profile_name: String,
+        pub protocol: String,
+        /// `openconnect --authenticate` çıktısındaki CONNECT_URL
+        pub url: String,
+        /// Sadece servisin openconnect stdin'ine yazılır; loglanmaz
+        pub cookie: String,
+        /// pin-sha256:... (FINGERPRINT). Zorunlu: sunucu sadece bununla doğrulanır.
+        pub servercert: String,
+        #[serde(default)]
+        pub routes: Vec<String>,
+        #[serde(default)]
+        pub dns_domains: Vec<String>,
+    }
+
+    /// Servis tarafında girdi doğrulaması: değerler openconnect argümanına ve vpnc-script
+    /// ortamına gider, sadece beklenen biçimler kabul edilir.
+    pub fn validate_connect(p: &ConnectParams) -> Result<(), String> {
+        if !ALLOWED_PROTOCOLS.contains(&p.protocol.as_str()) {
+            return Err(format!("Desteklenmeyen protokol: {}", p.protocol));
+        }
+        let url_ok = p.url.starts_with("https://")
+            && p.url.len() < MAX_URL
+            && !p.url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"');
+        if !url_ok {
+            return Err("Geçersiz bağlantı adresi".into());
+        }
+        if p.cookie.is_empty() || p.cookie.len() > MAX_COOKIE || p.cookie.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+            return Err("Geçersiz oturum çerezi".into());
+        }
+        let cert_ok = !p.servercert.is_empty()
+            && p.servercert.len() < MAX_FIELD
+            && !p.servercert.starts_with('-')
+            && p.servercert.chars().all(|c| c.is_ascii_alphanumeric() || ":+/=_-.".contains(c));
+        if !cert_ok {
+            return Err("Geçersiz sunucu sertifika parmak izi".into());
+        }
+        if p.profile_id.len() > MAX_FIELD || p.profile_name.len() > MAX_FIELD {
+            return Err("Profil bilgisi çok uzun".into());
+        }
+        if p.routes.len() > MAX_ROUTES {
+            return Err(format!("En fazla {MAX_ROUTES} ağ tanımlanabilir"));
+        }
+        for r in &p.routes {
+            parse_cidr(r)?;
+        }
+        if p.dns_domains.len() > MAX_DNS_DOMAINS {
+            return Err(format!("En fazla {MAX_DNS_DOMAINS} alan adı tanımlanabilir"));
+        }
+        for d in &p.dns_domains {
+            validate_domain(d)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

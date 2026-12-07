@@ -8,6 +8,7 @@ import { formatBytes, useTunnelStats } from "../composables/useTunnelStats";
 import { useVpn } from "../composables/useVpn";
 import Icon, { type IconName } from "./Icon.vue";
 import PromptPane from "./PromptPane.vue";
+import { text } from "../platform";
 
 const SELECTED_KEY = "vpnhub.panel.selected";
 const PANEL_WIDTH = 356; // Rust tarafındaki PANEL_WIDTH ile aynı
@@ -55,7 +56,7 @@ const currentStep = computed(() => {
 });
 
 const stateText = computed(() => {
-  if (!status.value) return "Ağ uzantısı hazır değil";
+  if (!status.value) return text.tunnelNotReady;
   switch (state.value) {
     case "connected":
       return "Bağlı";
@@ -209,7 +210,7 @@ watch(activeId, (id) => id && pick(id));
         </div>
 
         <p v-if="env && env.extension !== 'enabled'" class="warn">
-          Ağ uzantısı etkin değil. Ana pencereden etkinleştir.
+          {{ text.tunnelDisabled }}
         </p>
 
         <dl class="info" :data-on="connected">

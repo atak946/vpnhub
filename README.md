@@ -8,7 +8,7 @@ Tünel [OpenConnect](https://www.infradead.org/openconnect/) ile kurulur ve macO
 App Sandbox'lı bir **Network Extension** sistem uzantısında çalışır. Uygulamanın kurduğu ayrı bir
 root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren betik çalıştırmaz.
 
-> Şimdilik sadece **macOS (Apple Silicon)**. Windows desteği yok.
+> **macOS (Apple Silicon)** ve **Windows (x64, deneysel)**. Windows sürümü yeni; sorun görürsen issue aç.
 
 ## Özellikler
 
@@ -21,10 +21,10 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 - **Alan adı bazlı DNS:** sadece belirttiğin alan adları VPN DNS'ine sorulur.
 - **Sağlık kontrolü:** bağlıyken iç bir adrese düzenli ping atılır; tünel açık ama trafik geçmiyorsa uyarır.
 - **Bildirimler** ve kopunca **otomatik yeniden bağlanma**.
-- **Juniper/Pulse Host Checker:** openconnect'in `tncc-emulate.py` betiğiyle taklit edilir (`nc` türü).
+- **Juniper/Pulse Host Checker:** openconnect'in `tncc-emulate.py` betiğiyle taklit edilir (`nc` türü; sadece macOS).
 - **Otomatik güncelleme:** GitHub Releases'ten imzalı güncelleme paketi.
 
-## Kurulum
+## Kurulum (macOS)
 
 1. **openconnect** gerekli (kimlik doğrulama için):
    ```sh
@@ -44,6 +44,19 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 > Paketteki kütüphaneler derlendiği macOS sürümü için hazırlanır. Uygulama açılmıyorsa ya da
 > uzantı yüklenmiyorsa macOS'u güncellemeyi dene ve bir issue aç.
 
+## Kurulum (Windows, deneysel)
+
+1. [Releases](https://github.com/atak946/vpnhub/releases) sayfasından `VPN-Hub-<sürüm>-x64-setup.exe` dosyasını indir ve çalıştır.
+   - Kurucu **imzasız**. Windows SmartScreen "Windows bilgisayarınızı korudu" uyarısı gösterirse
+     **Ek bilgi → Yine de çalıştır**.
+   - Kurulum yönetici izni ister: tünel hizmeti kurulur.
+2. openconnect ve tünel sürücüsü (Wintun) kurulumla gelir; ayrıca bir şey kurman gerekmez.
+3. VPN Hub sistem tepsisinde çalışır. Panel kısayolu varsayılan olarak **Ctrl+Alt+V**.
+
+Windows'ta bilinen kısıtlar:
+- Juniper/Pulse Host Checker taklidi yok (`tncc-emulate.py` macOS'ta). Sunucu Host Checker istiyorsa bağlanılamaz.
+- TOTP anahtarı ve şifreler Windows Kimlik Bilgisi Yöneticisi'nde durur.
+
 ## Kullanım
 
 - **+ Profil:** ad, VPN türü, sunucu (`vpn.firma.com`, `vpn.firma.com/yol` ya da `203.0.113.10:10443`),
@@ -56,6 +69,8 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 
 ## Güvenlik modeli
 
+### macOS
+
 - **Kimlik doğrulama:** Kullanıcı yetkisinde `openconnect --authenticate` ile yapılır.
   - Şifre ve TOTP anahtarı sadece Keychain'de durur, uygulama dışına çıkmaz.
 - **Tünel:** Uygulama, kimlik doğrulamadan dönen oturum cookie'sini ve sunucu sertifikasının parmak izini ağ uzantısına verir.
@@ -65,6 +80,19 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
   - Rota ve DNS ayarları Apple'ın API'siyle yapılır.
   - Sunucuyu sistemin CA deposuyla değil, kimlik doğrulamada görülen parmak iziyle doğrular.
 - **Cookie:** Komut satırı argümanlarına ve loglara yazılmaz; loglarda maskelenir.
+
+### Windows
+
+- **Kimlik doğrulama:** macOS'taki gibi kullanıcı yetkisinde yapılır; paketteki `openconnect.exe --authenticate` kullanılır.
+- **Tünel hizmeti:** `VPNHubTunnel`, `LocalSystem` olarak çalışan bir Windows hizmeti (`vpnhub-service.exe`).
+  - openconnect'i Wintun sürücüsüyle çalıştırır; rota ve DNS ayarlarını `vpnc-script-win.js` yapar.
+  - Çalıştırdığı her şey yönetici yetkisi isteyen kurulum klasöründedir (`Program Files`).
+- **Uygulama ↔ hizmet bağlantısı:** Named pipe üzerinden.
+  - Pipe'a sadece oturum açmış kullanıcılar bağlanabilir.
+  - Hizmet, bağlanan sürecin kurulum klasöründeki `vpnhub.exe` olduğunu doğrular.
+  - Hizmet keyfi komut ya da betik almaz; sadece doğrulanmış bağlantı bilgisi (cookie, sunucu, parmak izi, rotalar) alır.
+- **Sınır:** Windows'ta aynı kullanıcıda çalışan zararlı bir program, kullanıcının kendi süreçlerine kod enjekte edebilir.
+  Bu yüzden istemci doğrulaması macOS'taki imza denetimi kadar güçlü değildir.
 
 ## Mimari
 
@@ -84,6 +112,9 @@ VPN Hub.app
 | `src-tauri/` | Rust: kimlik doğrulama (`auth.rs`), TOTP, profiller ve Keychain, uzantı istemcisi (`tunnel_client.rs`), güncelleme |
 | `proto/` | Ortak tipler ve doğrulama (CIDR, alan adı) |
 | `macos-ne/` | Xcode projesi (`xcodegen`): ağ uzantısı (`Tunnel/`) ve kontrol aracı (`Host/`) |
+| `winsvc/` | Windows tünel hizmeti (`vpnhub-service.exe`): named pipe sunucusu, openconnect + Wintun yönetimi |
+| `src-tauri/windows/`, `tauri.windows.conf.json` | Windows kurucusu (NSIS): hizmet kurulum kancaları, openconnect kaynakları |
+| `.github/workflows/release-windows.yml` | Release yayınlanınca Windows kurucusunu derleyip yükler, `latest.json`'a ekler |
 
 ## Geliştirme
 
@@ -104,6 +135,10 @@ npm run dev
 Kontrol aracının yolu `VPNHUB_TUNNELCTL` ortam değişkeniyle değiştirilebilir.
 
 ### Sürüm çıkarmak
+
+macOS paketi yerelde, Windows paketi GitHub Actions'ta derlenir. Release yayınlanınca
+`release-windows` iş akışı Windows kurucusunu ekler ve `latest.json`'a Windows girdisini yazar.
+GitHub secret'ı gerekir: `TAURI_SIGNING_PRIVATE_KEY` (güncelleme imza anahtarının içeriği).
 
 ```sh
 # Bir kez: güncelleme imza anahtarı. Açık anahtar src-tauri/tauri.conf.json > plugins.updater.pubkey'e yazılır

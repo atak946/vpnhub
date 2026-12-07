@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { api } from "../api";
 import { useVpn } from "../composables/useVpn";
 import Icon from "./Icon.vue";
+import { isWindows } from "../platform";
 
 const CONFIRM_MS = 3000;
 
@@ -58,6 +59,23 @@ async function removeLegacy() {
 
 <template>
   <template v-if="env">
+    <!-- Windows: tünel, kurulumla gelen VPN Hub hizmetinde çalışır -->
+    <section v-if="isWindows && (!env.tunnelctl || env.extension !== 'enabled')" class="notice" data-tone="bad">
+      <div class="notice__icon"><Icon name="alert" :size="18" /></div>
+      <div class="notice__text">
+        <strong>VPN Hub hizmeti çalışmıyor</strong>
+        <p>
+          Tünel, kurulumla gelen VPN Hub hizmetinde (Windows servisi) çalışır. Hizmet yoksa ya da durmuşsa uygulamayı
+          yeniden kur; kurulum hizmeti yeniden başlatır.
+        </p>
+      </div>
+      <button type="button" class="btn" :disabled="checking" @click="recheck">
+        <span v-if="checking" class="spinner" />
+        Tekrar kontrol et
+      </button>
+    </section>
+
+    <template v-else-if="!isWindows">
     <section v-if="!env.tunnelctl" class="notice" data-tone="bad">
       <div class="notice__icon"><Icon name="alert" :size="18" /></div>
       <div class="notice__text">
@@ -98,6 +116,8 @@ async function removeLegacy() {
         {{ activating ? "Etkinleştiriliyor…" : "Etkinleştir" }}
       </button>
     </section>
+
+    </template>
 
     <section v-if="env.legacy_helper_installed" class="notice">
       <div class="notice__icon"><Icon name="wrench" :size="18" /></div>

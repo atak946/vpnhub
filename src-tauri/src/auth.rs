@@ -5,6 +5,7 @@
 //! Satır sonu gelmeden bekleyen bir stderr parçası = prompt kabul edilir.
 
 use std::io::{Read, Write};
+#[cfg(not(windows))]
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -13,11 +14,24 @@ use std::time::{Duration, Instant};
 
 use crate::profiles::Profile;
 
+#[cfg(not(windows))]
 const OPENCONNECT_CANDIDATES: &[&str] = &[
     "/opt/homebrew/bin/openconnect",
     "/usr/local/bin/openconnect",
     "/usr/bin/openconnect",
 ];
+
+/// Windows: openconnect uygulamayla birlikte kurulur (<kurulum>\openconnect\openconnect.exe)
+#[cfg(windows)]
+const BUNDLED_OPENCONNECT: &str = "openconnect\\openconnect.exe";
+/// Windows: konsol penceresi açmadan çalıştır
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
+const MISSING_OPENCONNECT: &str = "openconnect bulunamadı. VPN Hub'ı yeniden kurun.";
+#[cfg(not(windows))]
+const MISSING_OPENCONNECT: &str = "openconnect bulunamadı. Terminalde `brew install openconnect` çalıştırın.";
 
 /// Prompt tamamlandı saymak için stderr'de beklenen sessizlik süresi
 const PROMPT_IDLE: Duration = Duration::from_millis(350);
@@ -29,7 +43,18 @@ pub fn find_openconnect() -> Option<String> {
     if let Ok(p) = std::env::var("VPNHUB_OPENCONNECT") {
         return Some(p);
     }
+    find_platform_openconnect()
+}
+
+#[cfg(not(windows))]
+fn find_platform_openconnect() -> Option<String> {
     OPENCONNECT_CANDIDATES.iter().copied().find(|p| Path::new(p).exists()).map(String::from)
+}
+
+#[cfg(windows)]
+fn find_platform_openconnect() -> Option<String> {
+    let p = std::env::current_exe().ok()?.parent()?.join(BUNDLED_OPENCONNECT);
+    p.is_file().then(|| p.display().to_string())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,6 +90,8 @@ pub trait AuthUi {
 }
 
 /// Homebrew: <prefix>/Cellar/openconnect/<ver>/bin/openconnect -> ../libexec/openconnect/tncc-emulate.py
+/// Windows'ta Host Checker emülatörü yok (Python betiği; pakete dahil değil).
+#[cfg(not(windows))]
 fn find_tncc(oc: &std::path::Path) -> Option<std::path::PathBuf> {
     let real = std::fs::canonicalize(oc).ok()?;
     let p = real.parent()?.parent()?.join("libexec/openconnect/tncc-emulate.py");
@@ -94,10 +121,18 @@ fn is_second_factor(lower: &str) -> bool {
 }
 
 pub fn authenticate(profile: &Profile, creds: Credentials, ui: &dyn AuthUi) -> Result<AuthResult, String> {
-    let oc = find_openconnect().ok_or("openconnect bulunamadı. Terminalde `brew install openconnect` çalıştırın.")?;
+    let oc = find_openconnect().ok_or(MISSING_OPENCONNECT)?;
 
+    #[cfg(not(windows))]
     let tncc = if profile.protocol == "nc" { find_tncc(std::path::Path::new(&oc)) } else { None };
+    #[cfg(windows)]
+    let tncc: Option<std::path::PathBuf> = None;
     let mut cmd = Command::new(oc);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     cmd.arg("--authenticate").arg(format!("--protocol={}", profile.protocol));
     // Juniper/Pulse Host Checker: openconnect'in kendi TNCC emülatörü (kullanıcı yetkisinde çalışır)
     if let Some(t) = &tncc {

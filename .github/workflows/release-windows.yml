@@ -1,0 +1,123 @@
+# Windows paketi: release yayınlanınca (macOS paketi yerelde üretilip yüklendikten sonra)
+# NSIS kurucusunu derler, güncelleme imzasıyla imzalar, release'e ekler ve latest.json'a
+# Windows girdisini ekler. Kurucu Authenticode ile imzasız (SmartScreen uyarısı verir).
+name: release-windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release etiketi (örn. v0.1.2)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  # wintun: WireGuard'ın imzalı tünel sürücüsü (sabit sürüm)
+  WINTUN_VERSION: "0.14.1"
+  # openconnect/vpnc-scripts: Windows betiği (Homebrew'un da kullandığı sabit commit)
+  VPNC_SCRIPTS_COMMIT: ce9e961bd0f6b867e1c7c35f78f6fb973f6ff101
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Sürüm etiketle uyumlu mu
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ("v$version" -ne $env:TAG) { throw "tauri.conf.json sürümü ($version) etiketle ($env:TAG) uyuşmuyor" }
+          "VERSION=$version" | Out-File -Append $env:GITHUB_ENV
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-openconnect
+
+      - name: openconnect ve DLL'leri topla
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          dest="$(cygpath -u "$GITHUB_WORKSPACE")/windows-deps/openconnect"
+          mkdir -p "$dest"
+          oc="$(command -v openconnect)"
+          cp "$oc" "$dest/"
+          # Sadece MSYS2'nin getirdiği DLL'ler (Windows sistem DLL'leri hariç)
+          ldd "$oc" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u | while read -r dll; do cp "$dll" "$dest/"; done
+          script="$(pacman -Ql mingw-w64-ucrt-x86_64-openconnect | awk '{print $2}' | grep -iE 'vpnc-script.*\.js$' | head -1 || true)"
+          if [ -n "$script" ]; then
+            cp "$script" "$dest/vpnc-script-win.js"
+          else
+            curl -fsSL "https://gitlab.com/openconnect/vpnc-scripts/-/raw/${VPNC_SCRIPTS_COMMIT}/vpnc-script.js" -o "$dest/vpnc-script-win.js"
+          fi
+          openconnect --version | head -1
+          ls -la "$dest"
+
+      - name: wintun (imza doğrulamalı)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\wintun.zip"
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-$env:WINTUN_VERSION.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\wintun" -Force
+          $dll = "$env:RUNNER_TEMP\wintun\wintun\bin\amd64\wintun.dll"
+          $sig = Get-AuthenticodeSignature $dll
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "WireGuard LLC") {
+            throw "wintun.dll imzası geçersiz: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          Copy-Item $dll windows-deps/openconnect/
+
+      - name: VPN Hub hizmeti
+        shell: pwsh
+        run: |
+          cargo build --release -p vpnhub-service
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          Copy-Item target/release/vpnhub-service.exe src-tauri/binaries/vpnhub-service-x86_64-pc-windows-msvc.exe
+
+      - run: npm ci
+
+      - name: Uygulama ve kurucu
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build
+
+      - name: Release'e yükle ve latest.json'a Windows girdisini ekle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $nsis = "target/release/bundle/nsis"
+          $setup = Get-ChildItem "$nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS kurucusu bulunamadı" }
+          # Dosya adında boşluk yok: GitHub boşlukları noktaya çevirip adresi bozar
+          $name = "VPN-Hub-$env:VERSION-x64-setup.exe"
+          Copy-Item $setup.FullName $name
+          Copy-Item "$($setup.FullName).sig" "$name.sig"
+          gh release upload $env:TAG $name "$name.sig" --clobber --repo $env:GITHUB_REPOSITORY
+
+          gh release download $env:TAG --pattern latest.json --dir manifest --clobber --repo $env:GITHUB_REPOSITORY
+          $manifest = Get-Content manifest/latest.json -Raw | ConvertFrom-Json
+          $entry = [ordered]@{
+            signature = (Get-Content "$name.sig" -Raw).Trim()
+            url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$name"
+          }
+          $manifest.platforms | Add-Member -NotePropertyName "windows-x86_64" -NotePropertyValue $entry -Force
+          $manifest | ConvertTo-Json -Depth 10 | Out-File -Encoding utf8NoBOM latest.json
+          gh release upload $env:TAG latest.json --clobber --repo $env:GITHUB_REPOSITORY

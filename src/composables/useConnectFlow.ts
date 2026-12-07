@@ -1,5 +1,6 @@
 import { ref, type Ref } from "vue";
 import { api, CANCELLED, type AuthState, type Profile, type Prompt, type Status } from "../api";
+import { text } from "../platform";
 
 export type StepKey = "server" | "realm" | "password" | "otp" | "cert" | "hostcheck" | "tunnel" | "connected";
 export interface Step {
@@ -169,7 +170,7 @@ export function useConnectFlow({ profiles, reloadProfiles }: Deps) {
   function onStatus(st: Status | null) {
     const s = session.value;
     if (!s || !s.accepted || s.phase !== "tunnel") return;
-    if (!st) return fail("Ağ uzantısı yanıt vermiyor.");
+    if (!st) return fail(text.tunnelNoAnswer);
     if (st.profile_id !== s.profileId) return;
     if (st.state === "connected") {
       advance("connected", { done: true });

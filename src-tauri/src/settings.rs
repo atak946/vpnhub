@@ -4,7 +4,11 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// macOS: ⌥⌘V. Windows'ta Super = Win tuşu ve Win kısayollarının çoğu sisteme ayrılı: Ctrl+Alt+V
+#[cfg(target_os = "macos")]
 pub const DEFAULT_SHORTCUT: &str = "Alt+Super+V";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_SHORTCUT: &str = "Control+Alt+V";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

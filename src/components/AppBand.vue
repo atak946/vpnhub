@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useVpn } from "../composables/useVpn";
 import Icon from "./Icon.vue";
+import { isMac, isWindows } from "../platform";
 
 defineProps<{ logOpen: boolean }>();
 const emit = defineEmits<{ (e: "toggle-log"): void; (e: "add"): void; (e: "settings"): void }>();
@@ -10,7 +11,7 @@ const { status, duration, flow } = useVpn();
 
 const summary = computed(() => {
   const s = status.value;
-  if (!s) return { tone: "off", text: "Uzantı hazır değil" };
+  if (!s) return { tone: "off", text: isWindows ? "Hizmet çalışmıyor" : "Uzantı hazır değil" };
   if (s.state === "connected") {
     const since = duration(s.connected_since);
     return { tone: "on", text: [s.profile_name ?? "VPN", since].filter(Boolean).join(" · ") };
@@ -22,7 +23,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <header class="band" data-tauri-drag-region>
+  <header class="band" :data-platform="isMac ? 'mac' : 'other'" data-tauri-drag-region>
     <h1 class="band__title" data-tauri-drag-region>VPN Hub</h1>
     <button
       v-if="flow.session.value && !flow.session.value.visible"
@@ -62,11 +63,13 @@ const summary = computed(() => {
   align-items: center;
   gap: 10px;
   height: 52px;
-  padding: 0 12px 0 88px; /* macOS pencere butonlarına yer */
+  padding: 0 12px 0 18px;
   flex-shrink: 0;
   background: var(--air-strip);
   color: var(--fg);
 }
+/* macOS: başlık çubuğu gizli, pencere butonları bandın içinde */
+.band[data-platform="mac"] { padding-left: 88px; }
 .band__title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .band__chip {
   display: inline-flex;
