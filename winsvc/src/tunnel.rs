@@ -149,7 +149,7 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
     // Tek tünel: açık olanı kapat
     stop(shared, STOP_GRACE);
 
-    let args = vec![
+    let mut args = vec![
         format!("--protocol={}", p.protocol),
         "--cookie-on-stdin".into(),
         "--non-inter".into(),
@@ -158,6 +158,11 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
         format!("--script={}", script_arg()?),
         p.url.clone(),
     ];
+    // FortiGate DTLS heartbeat frames are rejected by openconnect 9.21 and data on the
+    // DTLS channel is lost; keep Fortinet tunnels on TLS.
+    if p.protocol == "fortinet" {
+        args.insert(args.len() - 1, "--no-dtls".into());
+    }
     let mut cmd = Command::new(&oc);
     clean_env(&mut cmd, &p);
     // Konsol penceresi açılmasın; Ctrl-C ile kapatabilmek için yeni süreç grubu YOK

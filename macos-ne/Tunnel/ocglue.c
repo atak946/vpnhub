@@ -9,6 +9,10 @@
 
 struct ocg_session {
     struct openconnect_info *vpn;
+    /* FortiGate DTLS: newer FortiOS sends "GFtype heartbeat" control frames that
+     * openconnect 9.21 rejects ("Unexpected pre-PPP packet header"), and data on the
+     * DTLS channel is lost. Fortinet tunnels therefore stay on TLS. */
+    int no_dtls;
     ocg_log_fn log;
     void *ctx;
     char *servercert;
@@ -63,6 +67,7 @@ ocg_session *ocg_connect(const char *protocol, const char *url, const char *cook
     struct ocg_session *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->log = log;
+    s->no_dtls = protocol && strcmp(protocol, "fortinet") == 0;
     s->ctx = ctx;
     s->cmd_fd = -1;
     s->servercert = strdup(servercert);
@@ -116,7 +121,7 @@ const char *ocg_split_dns(ocg_session *s, int i) { return s->ip ? nth(s->ip->spl
 int ocg_attach_tun(ocg_session *s, int fd) {
     if (openconnect_setup_tun_fd(s->vpn, fd)) return -1;
     // ESP/DTLS kurulamazsa TLS üzerinden devam eder; hata sayılmaz
-    openconnect_setup_dtls(s->vpn, DTLS_ATTEMPT_PERIOD_SECS);
+    if (!s->no_dtls) openconnect_setup_dtls(s->vpn, DTLS_ATTEMPT_PERIOD_SECS);
     return 0;
 }
 
