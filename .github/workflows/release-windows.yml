@@ -54,6 +54,7 @@ jobs:
           update: true
           install: >-
             base-devel
+            unzip
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-gnutls
@@ -73,6 +74,8 @@ jobs:
           tar xzf "openconnect-${OPENCONNECT_VERSION}.tar.gz" && cd "openconnect-${OPENCONNECT_VERSION}"
           # Güncel MinGW-w64'te sec_api/ başlıkları yok; içerikleri stdlib.h'de
           sed -i 's|#include <sec_api/stdlib_s.h>|#include <stdlib.h>|' compat.c
+          # Makefile bu dosyayı sabitlenmemiş master'dan indirir; sabit commit'tekini önceden koy
+          curl -fsSL "https://gitlab.com/openconnect/vpnc-scripts/-/raw/${VPNC_SCRIPTS_COMMIT}/vpnc-script-win.js" -o vpnc-script-win.js
           ./configure --disable-nls --with-gnutls --without-libproxy --without-stoken \
             --without-libpcsclite --without-gssapi --without-libpskc --without-libtpm2 \
             --with-vpnc-script=vpnc-script-win.js
@@ -84,7 +87,7 @@ jobs:
           for f in "$dest"/openconnect.exe "$dest"/libopenconnect*.dll; do
             ldd "$f" | awk '$3 ~ /^\/ucrt64\// {print $3}'
           done | sort -u | while read -r dll; do cp "$dll" "$dest/"; done
-          curl -fsSL "https://gitlab.com/openconnect/vpnc-scripts/-/raw/${VPNC_SCRIPTS_COMMIT}/vpnc-script-win.js" -o "$dest/vpnc-script-win.js"
+          cp vpnc-script-win.js "$dest/vpnc-script-win.js"
           PATH="$dest:$PATH" "$dest/openconnect.exe" --version | head -1
           ls -la "$dest"
 
