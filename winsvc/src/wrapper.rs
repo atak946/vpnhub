@@ -88,8 +88,27 @@ fn run_script(env: &BTreeMap<String, String>, reason: &str) -> i32 {
         // DNS arayüze yazılmasın; sadece NRPT kurallarıyla belirli alanlar VPN DNS'ine gider
         cmd.env_remove("INTERNAL_IP4_DNS").env_remove("CISCO_DEF_DOMAIN");
     }
-    match cmd.status() {
-        Ok(s) => s.code().unwrap_or(1),
+    // Windows'ta openconnect betiği konsolsuz çalıştırır, çıktısı kaybolur: yakalanır ve yalnızca
+    // hata olursa state klasörüne yazılır (başarılı bağlantıda iç ağ bilgisi diskte kalmasın)
+    match cmd.output() {
+        Ok(o) => {
+            let code = o.status.code().unwrap_or(1);
+            let log = paths::state_dir().ok().map(|d| d.join(format!("vpnc-{reason}.log")));
+            if let Some(log) = log {
+                if code != 0 || !o.stderr.is_empty() {
+                    let _ = std::fs::create_dir_all(log.parent().unwrap_or(&log));
+                    let text = format!(
+                        "reason={reason} exit={code}\n--- stdout ---\n{}\n--- stderr ---\n{}\n",
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    let _ = std::fs::write(&log, text);
+                } else {
+                    let _ = std::fs::remove_file(&log);
+                }
+            }
+            code
+        }
         Err(e) => {
             eprintln!("vpnc-wrapper: vpnc-script çalıştırılamadı: {e}");
             1

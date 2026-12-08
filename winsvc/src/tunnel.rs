@@ -122,6 +122,8 @@ fn clean_env(cmd: &mut Command, p: &ConnectParams) {
     cmd.env_clear()
         .env("SystemRoot", &root)
         .env("WINDIR", &root)
+        // vpnc-script-win.js komutları "%comspec% /C ..." ile çalıştırır; env_clear bunu da siler
+        .env("ComSpec", sys32.join("cmd.exe"))
         .env("PATH", format!("{};{}", sys32.display(), sys32.join("Wbem").display()))
         .env("TEMP", root.join("Temp"))
         .env("TMP", root.join("Temp"))
@@ -129,13 +131,30 @@ fn clean_env(cmd: &mut Command, p: &ConnectParams) {
         .env(wrapper::ENV_DNS_DOMAINS, p.dns_domains.join(","));
 }
 
-/// openconnect `--script` değeri: kendi exe'miz `vpnc-wrapper` moduyla.
-/// Not: openconnect'in Windows'ta bu değeri tam komut satırı olarak mı (CreateProcess) yoksa
-/// sadece program yolu olarak mı çalıştırdığı doğrulanmadı. İkisini de karşılamak için:
-/// argüman gelmezse main() ortamdaki "reason" değişkeninden wrapper modunu anlar.
+/// openconnect `--script` değeri. Windows'ta openconnect betiği her zaman
+/// `cscript.exe /e:JScript "<yol>"` ile çalıştırır (libopenconnect'te doğrulandı): doğrudan bir
+/// .exe verilirse cscript onu JScript sanıp 1 koduyla çıkar ve wrapper hiç çalışmaz. Bu yüzden
+/// küçük bir .js dosyası yazılır; o da `vpnhub-service.exe vpnc-wrapper`'ı çağırır (ortam, yani
+/// "reason" ve CISCO_* değişkenleri, çocuğa aynen geçer) ve çıkış kodunu döndürür.
+/// Dosya her bağlanışta yeniden yazılır (state klasörü sadece yönetici/SYSTEM'e yazılabilir).
 fn script_arg() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Ok(format!("\"{}\" vpnc-wrapper", exe.display()))
+    let exe_s = exe.to_string_lossy().to_string();
+    if exe_s.contains('"') || exe_s.chars().any(|c| c.is_control()) {
+        return Err("servis yolu geçersiz karakter içeriyor".into());
+    }
+    let dir = paths::state_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("state klasörü oluşturulamadı: {e}"))?;
+    let js = dir.join("vpnhub-wrapper.js");
+    // JScript tek tırnaklı dize: ters eğik çizgi ve tek tırnak kaçırılır
+    let escaped = exe_s.replace('\\', "\\\\").replace('\'', "\\'");
+    let body = format!(
+        "var sh = WScript.CreateObject(\"WScript.Shell\");\r\n\
+WScript.Quit(sh.Run('\"{escaped}\" vpnc-wrapper', 0, true));
+"
+    );
+    std::fs::write(&js, body).map_err(|e| format!("wrapper betiği yazılamadı: {e}"))?;
+    Ok(js.to_string_lossy().to_string())
 }
 
 pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
@@ -160,7 +179,9 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
     ];
     // FortiGate DTLS heartbeat frames are rejected by openconnect 9.21 and data on the
     // DTLS channel is lost; keep Fortinet tunnels on TLS.
-    if p.protocol == "fortinet" {
+    // Juniper NC: the ESP/UDP data channel openconnect negotiates by default also stalls on
+    // Windows ("connected" but no traffic); --no-dtls keeps the data on the TLS channel.
+    if p.protocol == "fortinet" || p.protocol == "nc" {
         args.insert(args.len() - 1, "--no-dtls".into());
     }
     let mut cmd = Command::new(&oc);
