@@ -7,6 +7,7 @@ import { explainError } from "../composables/useConnectFlow";
 import { formatBytes, useTunnelStats } from "../composables/useTunnelStats";
 import { useVpn } from "../composables/useVpn";
 import Icon, { type IconName } from "./Icon.vue";
+import ProfilePicker from "./ProfilePicker.vue";
 import PromptPane from "./PromptPane.vue";
 import { text } from "../platform";
 
@@ -29,20 +30,38 @@ const {
   healthOf,
 } = useVpn();
 
-// Bağlı/bağlanan profil öncelikli; değilse son seçilen
+// Son seçilen profil; bağlanan profil aşağıdaki watch ile seçili olur. Bağlıyken başka
+// profil seçilebilir ("Buna geçiş yap")
 const picked = ref<string | null>(localStorage.getItem(SELECTED_KEY));
 const activeId = computed(() =>
   status.value && ["connected", "connecting", "disconnecting"].includes(status.value.state) ? status.value.profile_id : null,
 );
 const profile = computed(() => {
   const list = profiles.value;
-  const id = flow.session.value?.profileId ?? activeId.value ?? picked.value;
-  return list.find((p) => p.id === id) ?? list[0] ?? null;
+  const byId = (id: string | null | undefined) => list.find((p) => p.id === id);
+  return byId(flow.session.value?.profileId) ?? byId(picked.value) ?? byId(activeId.value) ?? list[0] ?? null;
 });
 function pick(id: string) {
   picked.value = id;
   localStorage.setItem(SELECTED_KEY, id);
 }
+
+const pickerOpen = ref(false);
+const switcher = ref<HTMLButtonElement | null>(null);
+// Bağlantı akışı sürerken (soru bekleniyor olabilir) profil değiştirilemez
+const canSwitch = computed(() => profiles.value.length > 1 && (!flow.session.value || flow.session.value.phase === "failed"));
+function closePicker() {
+  pickerOpen.value = false;
+  switcher.value?.focus();
+}
+function choose(id: string) {
+  if (flow.session.value?.phase === "failed") flow.close();
+  pick(id);
+  closePicker();
+}
+watch(canSwitch, (ok) => {
+  if (!ok) pickerOpen.value = false;
+});
 
 const state = computed(() => (profile.value ? stateOf(profile.value) : "idle"));
 const connected = computed(() => state.value === "connected");
@@ -124,6 +143,8 @@ onMounted(async () => {
   if (root.value) observer.observe(root.value);
   // Ana pencerede yapılan değişiklikler (profil ekleme vb.) panel açılınca yansısın
   unlisten = await listen("panel-shown", () => {
+    pickerOpen.value = false;
+    if (activeId.value) pick(activeId.value);
     void reloadProfiles();
     void refreshEnv();
   });
@@ -135,91 +156,97 @@ onUnmounted(() => {
 });
 
 // Başarıyla bağlanınca akış kartı kendiliğinden kapanır; seçimi bağlanan profile sabitle
-watch(activeId, (id) => id && pick(id));
+watch(activeId, (id) => id && pick(id), { immediate: true });
 </script>
 
 <template>
   <div ref="root" class="wrap">
     <section class="panel" :data-state="state">
-      <header class="head">
-        <div class="tile head__tile" :style="{ background: tile.color }">
-          {{ tile.short }}
-          <span class="head__dot" :data-state="state" />
-        </div>
-        <div class="head__text">
-          <h1>{{ profile?.name ?? "VPN Hub" }}</h1>
-          <p :data-state="state">
-            <span v-if="busy" class="spinner head__spin" />
-            {{ profile ? stateText : "Henüz profil yok" }}
-          </p>
-        </div>
-        <span v-if="profile" class="head__proto">{{ protocolLabel(profile.protocol).split(" ")[0] }}</span>
+      <header>
+        <h1 class="head__title">
+          <button
+            ref="switcher"
+            type="button"
+            class="head"
+            :disabled="!canSwitch"
+            :aria-expanded="canSwitch ? pickerOpen : undefined"
+            :title="canSwitch ? 'Profil değiştir' : undefined"
+            @click="pickerOpen = !pickerOpen"
+          >
+            <span class="tile head__tile" :style="{ background: tile.color }">
+              {{ tile.short }}
+              <span class="head__dot" :data-state="state" />
+            </span>
+            <span class="head__text">
+              <span class="head__name">{{ profile?.name ?? "VPN Hub" }}</span>
+              <span class="head__state" :data-state="state">
+                <span v-if="busy" class="spinner head__spin" />
+                {{ profile ? stateText : "Henüz profil yok" }}
+              </span>
+            </span>
+            <span v-if="profile" class="head__proto">{{ protocolLabel(profile.protocol).split(" ")[0] }}</span>
+            <Icon v-if="canSwitch" name="chevronDown" :size="16" class="head__chevron" />
+          </button>
+        </h1>
       </header>
 
-      <div v-if="profiles.length > 1" class="switch" role="tablist">
-        <button
-          v-for="p in profiles"
-          :key="p.id"
-          type="button"
-          role="tab"
-          class="switch__btn"
-          :aria-selected="p.id === profile?.id"
-          :disabled="!!session && session.phase !== 'failed'"
-          @click="pick(p.id)"
-        >
-          <span class="switch__dot" :data-state="stateOf(p)" />
-          {{ p.name }}
-        </button>
-      </div>
+      <div v-if="profile" class="body">
+        <ProfilePicker
+          v-if="pickerOpen"
+          :profiles="profiles"
+          :selected-id="profile.id"
+          @pick="choose"
+          @close="closePicker"
+        />
+        <div class="body__main" :inert="pickerOpen">
+          <button
+            v-if="!session || session.phase === 'connected'"
+            type="button"
+            class="btn primary"
+            :class="connected || state === 'connecting' ? 'btn--danger' : 'btn--primary'"
+            :disabled="state === 'disconnecting' || (!connected && state !== 'connecting' && !canConnect)"
+            @click="onPrimary"
+          >
+            <span v-if="state === 'disconnecting'" class="spinner" />
+            {{ connected || state === "connecting" ? "Bağlantıyı kes" : otherConnected ? "Buna geçiş yap" : "Bağlan" }}
+          </button>
 
-      <template v-if="profile">
-        <button
-          v-if="!session || session.phase === 'connected'"
-          type="button"
-          class="btn primary"
-          :class="connected || state === 'connecting' ? 'btn--danger' : 'btn--primary'"
-          :disabled="state === 'disconnecting' || (!connected && state !== 'connecting' && !canConnect)"
-          @click="onPrimary"
-        >
-          <span v-if="state === 'disconnecting'" class="spinner" />
-          {{ connected || state === "connecting" ? "Bağlantıyı kes" : otherConnected ? "Buna geçiş yap" : "Bağlan" }}
-        </button>
-
-        <div v-else class="flow">
-          <div v-if="session.phase !== 'failed'" class="flow__step">
-            <span class="spinner" />
-            <span>{{ currentStep?.label ?? "Bağlanıyor…" }}</span>
-            <span v-if="currentStep?.detail" class="flow__detail mono">{{ currentStep.detail }}</span>
-            <button type="button" class="btn btn--quiet flow__cancel" @click="flow.cancel()">İptal</button>
-          </div>
-          <PromptPane
-            v-if="session.prompt"
-            :key="session.prompt.text"
-            :prompt="session.prompt"
-            @answer="(v, d) => flow.answer(v, d)"
-          />
-          <div v-if="session.phase === 'failed'" class="flow__error">
-            <strong>{{ explainError(session.error ?? "") }}</strong>
-            <p class="mono selectable">{{ session.error }}</p>
-            <div class="flow__actions">
-              <button type="button" class="btn btn--quiet" @click="api.showMain('log')">Log</button>
-              <button type="button" class="btn" @click="flow.close()">Kapat</button>
-              <button type="button" class="btn btn--primary" @click="connect(profile)">Tekrar dene</button>
+          <div v-else class="flow">
+            <div v-if="session.phase !== 'failed'" class="flow__step">
+              <span class="spinner" />
+              <span>{{ currentStep?.label ?? "Bağlanıyor…" }}</span>
+              <span v-if="currentStep?.detail" class="flow__detail mono">{{ currentStep.detail }}</span>
+              <button type="button" class="btn btn--quiet flow__cancel" @click="flow.cancel()">İptal</button>
+            </div>
+            <PromptPane
+              v-if="session.prompt"
+              :key="session.prompt.text"
+              :prompt="session.prompt"
+              @answer="(v, d) => flow.answer(v, d)"
+            />
+            <div v-if="session.phase === 'failed'" class="flow__error">
+              <strong>{{ explainError(session.error ?? "") }}</strong>
+              <p class="mono selectable">{{ session.error }}</p>
+              <div class="flow__actions">
+                <button type="button" class="btn btn--quiet" @click="api.showMain('log')">Log</button>
+                <button type="button" class="btn" @click="flow.close()">Kapat</button>
+                <button type="button" class="btn btn--primary" @click="connect(profile)">Tekrar dene</button>
+              </div>
             </div>
           </div>
+
+          <p v-if="env && env.extension !== 'enabled'" class="warn">
+            {{ text.tunnelDisabled }}
+          </p>
+
+          <dl class="info" :data-on="connected">
+            <div v-for="r in rows" :key="r.label" class="info__row">
+              <dt><Icon :name="r.icon" :size="15" /> {{ r.label }}</dt>
+              <dd :class="{ mono: r.mono }" :data-tone="r.tone" :title="r.value">{{ r.value }}</dd>
+            </div>
+          </dl>
         </div>
-
-        <p v-if="env && env.extension !== 'enabled'" class="warn">
-          {{ text.tunnelDisabled }}
-        </p>
-
-        <dl class="info" :data-on="connected">
-          <div v-for="r in rows" :key="r.label" class="info__row">
-            <dt><Icon :name="r.icon" :size="15" /> {{ r.label }}</dt>
-            <dd :class="{ mono: r.mono }" :data-tone="r.tone" :title="r.value">{{ r.value }}</dd>
-          </div>
-        </dl>
-      </template>
+      </div>
 
       <footer class="foot">
         <button type="button" class="foot__open" @click="api.showMain()">
@@ -258,7 +285,29 @@ watch(activeId, (id) => id && pick(id));
   transform-origin: top center;
 }
 
-.head { display: flex; align-items: center; gap: 12px; }
+.head__title { margin: 0; font: inherit; }
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 16px);
+  margin: -8px;
+  padding: 8px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+.head:disabled { cursor: default; }
+.head:hover:not(:disabled) { background: var(--hover); }
+.head:active:not(:disabled) { background: var(--pressed); }
+.head:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.head__chevron { flex-shrink: 0; color: var(--text-muted); transition: transform var(--dur-fast) var(--ease-out); }
+.head[aria-expanded="true"] .head__chevron { transform: rotate(180deg); }
 .head__tile { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 .head__dot {
   position: absolute;
@@ -275,11 +324,11 @@ watch(activeId, (id) => id && pick(id));
 .head__dot[data-state="connecting"],
 .head__dot[data-state="disconnecting"] { background: var(--yellow); animation: pulse-dot 1.4s ease-in-out infinite; }
 .head__dot[data-state="failed"] { background: var(--red); }
-.head__text { flex: 1; min-width: 0; }
-.head__text h1 { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
-.head__text p { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 13px; color: var(--text-secondary); }
-.head__text p[data-state="connected"] { color: #0b8a50; font-weight: 500; }
-.head__text p[data-state="failed"] { color: var(--red); }
+.head__text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.head__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
+.head__state { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 13px; color: var(--text-secondary); }
+.head__state[data-state="connected"] { color: #0b8a50; font-weight: 500; }
+.head__state[data-state="failed"] { color: var(--red); }
 .head__spin { width: 11px; height: 11px; border-width: 1.5px; }
 .head__proto {
   padding: 3px 8px;
@@ -290,31 +339,9 @@ watch(activeId, (id) => id && pick(id));
   background: var(--air-field);
 }
 
-.switch { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--air-field); }
-.switch__btn {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 30px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
-}
-.switch__btn:hover:not(:disabled) { color: var(--text-primary); }
-.switch__btn[aria-selected="true"] { background: #fff; color: var(--text-primary); box-shadow: 0 1px 2px rgba(15, 25, 45, 0.1); }
-.switch__btn:disabled { cursor: default; }
-.switch__dot { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--text-muted) 60%, transparent); }
-.switch__dot[data-state="connected"] { background: var(--green); }
-.switch__dot[data-state="authenticating"],
-.switch__dot[data-state="connecting"] { background: var(--yellow); }
+/* Profil listesi gövdenin üstünü kaplar: panel boyu, dolayısıyla konumu değişmez */
+.body { position: relative; }
+.body__main { display: flex; flex-direction: column; gap: 14px; }
 
 .primary { width: 100%; min-height: 46px; border-radius: 11px; font-size: 15px; font-weight: 600; }
 
