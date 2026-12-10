@@ -298,6 +298,13 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
     emit("authenticating");
 
     let ui = TauriUi { app: app.clone() };
+    // do_connect açık tüneli kapattı: eski uzantıyı değiştirmek için güvenli an
+    match tunnel_client::refresh_outdated() {
+        Ok(true) => auth::AuthUi::log(&ui, "Ağ uzantısı yeni sürüme güncellendi"),
+        Ok(false) => {}
+        // Eski uzantı çalışmaya devam eder; bağlantıyı engelleme
+        Err(e) => auth::AuthUi::log(&ui, &format!("Ağ uzantısı güncellenemedi: {e}")),
+    }
     // Keychain sadece kayıtlı bilgi varsa okunur (her erişim izin penceresi açabilir)
     let password = if profile.has_password {
         load_secret(&ui, "Şifre", profiles::get_password(id), || state.store.set_has_password(id, false))

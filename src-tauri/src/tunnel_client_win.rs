@@ -138,6 +138,11 @@ pub fn ext_status() -> Result<String, String> {
     .into())
 }
 
+/// Windows'ta servisi yükleyici günceller
+pub fn refresh_outdated() -> Result<bool, String> {
+    Ok(false)
+}
+
 /// Windows'ta servis yükleyiciyle kurulur; burada sadece durum bildirilir
 pub fn activate() -> Result<(String, Option<String>), String> {
     let state = ext_status()?;

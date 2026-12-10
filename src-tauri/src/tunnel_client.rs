@@ -55,6 +55,9 @@ pub struct ConnectRequest<'a> {
 #[derive(Deserialize)]
 struct ExtensionReply {
     extension: String,
+    /// Çalışan uzantı paketle gelenden farklı sürümde
+    #[serde(default)]
+    outdated: bool,
     #[serde(default)]
     error: Option<String>,
 }
@@ -158,6 +161,19 @@ fn logical_error(line: &str) -> Option<String> {
 pub fn ext_status() -> Result<String, String> {
     let line = run(&["ext-status"], None, STATUS_TIMEOUT)?;
     Ok(parse::<ExtensionReply>(&line)?.extension)
+}
+
+/// Uygulama güncellendiyse çalışan eski uzantıyı paketle gelenle değiştirir. Açık tüneli
+/// düşürür; tünel kapalıyken çağrılmalı. Dönüş: değiştirildi mi.
+pub fn refresh_outdated() -> Result<bool, String> {
+    let line = run(&["ext-status"], None, STATUS_TIMEOUT)?;
+    if !parse::<ExtensionReply>(&line)?.outdated {
+        return Ok(false);
+    }
+    match activate()? {
+        (state, None) if state == "enabled" => Ok(true),
+        (state, err) => Err(err.unwrap_or(state)),
+    }
 }
 
 /// Dönüş: (uzantı durumu, hata)

@@ -135,10 +135,23 @@ final class ExtensionDelegate: NSObject, OSSystemExtensionRequestDelegate {
 
 var extensionDelegate: ExtensionDelegate?
 
+/// Bu paketle gelen uzantının sürümü (CFBundleVersion)
+func bundledExtensionVersion() -> String? {
+    let url = Bundle.main.bundleURL
+        .appendingPathComponent("Contents/Library/SystemExtensions/\(extensionID).systemextension/Contents/Info.plist")
+    return NSDictionary(contentsOf: url)?["CFBundleVersion"] as? String
+}
+
 func extStatus() -> Never {
     let delegate = ExtensionDelegate(onProperties: { props in
         let live = props.filter { !$0.isUninstalling }
-        if live.contains(where: { $0.isEnabled }) { finish(["extension": "enabled"]) }
+        let enabled = live.filter { $0.isEnabled }
+        if !enabled.isEmpty {
+            // Uygulama güncellemesi çalışan uzantıyı değiştirmez; yeniden etkinleştirmek gerekir
+            let bundled = bundledExtensionVersion()
+            let outdated = bundled != nil && !enabled.contains { $0.bundleVersion == bundled }
+            finish(["extension": "enabled", "outdated": outdated])
+        }
         if live.contains(where: { $0.isAwaitingUserApproval }) { finish(["extension": "waiting_approval"]) }
         finish(["extension": "not_installed"])
     }, onResult: { _, _ in finish(["extension": "unknown"]) })
