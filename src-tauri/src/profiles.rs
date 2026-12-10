@@ -194,8 +194,18 @@ fn new_id(name: &str) -> String {
     format!("{}-{}", if slug.is_empty() { "vpn".into() } else { slug }, ts % 100_000)
 }
 
-pub fn get_password(id: &str) -> Option<String> {
-    keyring::Entry::new(KEYRING_SERVICE, id).ok()?.get_password().ok()
+/// Kayıtlı sırrı okur. Ok(None): depoda yok (ör. Windows'ta 0.1.5 öncesi sürüm şifreyi
+/// sadece bellekte tutuyordu). Err: depo okunamadı ya da kullanıcı erişimi reddetti.
+fn read_secret(account: &str) -> Result<Option<String>, String> {
+    match keyring::Entry::new(KEYRING_SERVICE, account).and_then(|e| e.get_password()) {
+        Ok(v) => Ok(Some(v)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn get_password(id: &str) -> Result<Option<String>, String> {
+    read_secret(id)
 }
 
 pub fn set_password(id: &str, pw: &str) -> Result<(), String> {
@@ -209,8 +219,8 @@ fn totp_account(id: &str) -> String {
     format!("{id}#totp")
 }
 
-pub fn get_totp(id: &str) -> Option<String> {
-    keyring::Entry::new(KEYRING_SERVICE, &totp_account(id)).ok()?.get_password().ok()
+pub fn get_totp(id: &str) -> Result<Option<String>, String> {
+    read_secret(&totp_account(id))
 }
 
 pub fn set_totp(id: &str, secret: &str) -> Result<(), String> {

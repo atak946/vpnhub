@@ -255,6 +255,36 @@ pub(crate) fn do_connect(app: &AppHandle, id: &str) -> Result<(), String> {
 
 fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
+/// Profilde kayıtlı görünen sırrı okur. Depoda yoksa kayıtlı işaretini kaldırır ki arayüz
+/// "kayıtlı" göstermesin; her durumda sebebi bağlantı loguna yazar.
+fn load_secret(
+    ui: &TauriUi,
+    what: &str,
+    lookup: Result<Option<String>, String>,
+    clear_flag: impl FnOnce() -> Result<(), String>,
+) -> Option<String> {
+    use auth::AuthUi;
+    match lookup {
+        Ok(Some(v)) => Some(v),
+        Ok(None) => {
+            ui.log(&format!("{what} {} bulunamadı; profilden yeniden kaydedin", platform_secret_store()));
+            if let Err(e) = clear_flag() {
+                ui.log(&format!("Profil güncellenemedi: {e}"));
+            }
+            let _ = ui.app.emit("profiles-changed", ());
+            None
+        }
+        Err(e) => {
+            ui.log(&format!("{what} {} okunamadı: {e}", platform_secret_store()));
+            None
+        }
+    }
+}
+
+fn platform_secret_store() -> &'static str {
+    if cfg!(windows) { "Windows Kimlik Bilgisi Yöneticisi'nde" } else { "Keychain'de" }
+}
+
     let profile = state.store.get(id).ok_or("Profil bulunamadı")?;
     if tunnel_client::ext_status()? != "enabled" {
         return Err("Ağ uzantısı etkin değil. Ana pencereden etkinleştirin.".into());
@@ -267,12 +297,19 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
 
     let ui = TauriUi { app: app.clone() };
     // Keychain sadece kayıtlı bilgi varsa okunur (her erişim izin penceresi açabilir)
-    let creds = auth::Credentials {
-        password: profile.has_password.then(|| profiles::get_password(id)).flatten(),
-        totp_secret: profile.has_totp.then(|| profiles::get_totp(id)).flatten(),
+    let password = if profile.has_password {
+        load_secret(&ui, "Şifre", profiles::get_password(id), || state.store.set_has_password(id, false))
+    } else {
+        None
+    };
+    let totp_secret = if profile.has_totp {
+        load_secret(&ui, "TOTP anahtarı", profiles::get_totp(id), || state.store.set_has_totp(id, false))
+    } else {
+        None
     };
     let res = auth::authenticate(&profile, creds, &ui)?;
 
+    let creds = auth::Credentials { password, totp_secret };
     if res.fingerprint.is_some() && res.fingerprint != profile.servercert {
         state.store.set_servercert(id, res.fingerprint.clone())?;
     }

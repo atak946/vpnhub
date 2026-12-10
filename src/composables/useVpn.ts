@@ -133,6 +133,8 @@ async function start() {
     await listen<Prompt>("auth-prompt", (e) => flow.onPrompt(e.payload)),
     await listen("auth-prompt-closed", () => flow.onPromptClosed()),
     await listen<string>("toast", (e) => showToast(e.payload)),
+    // Kayıtlı görünen şifre depoda bulunamadıysa işaret kaldırılır; liste tazelenir
+    await listen("profiles-changed", () => reloadProfiles()),
     await listen<Health | null>("health", (e) => (health.value = e.payload)),
   ];
   const timer = window.setInterval(() => (now.value = Date.now()), 1000);
