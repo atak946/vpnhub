@@ -111,8 +111,10 @@ async function start() {
   const unlisten: UnlistenFn[] = [
     await listen<Status | null>("vpn-status", async (e) => {
       const wasRunning = !!status.value;
-      // Yeni tünel başlıyor: uzantının log sırası sıfırdan başlar
-      if (e.payload?.state === "connecting" && status.value?.state !== "connecting") {
+      // Yeni tünel başlıyor: uzantının log sırası sıfırdan başlar. connected -> connecting ise
+      // aynı tünelin ağ değişiminde yeniden bağlanmasıdır; sıra devam eder
+      const prevState = status.value?.state;
+      if (e.payload?.state === "connecting" && prevState !== "connecting" && prevState !== "connected") {
         lastSeq = 0;
         logEpoch += 1;
       }
@@ -131,10 +133,10 @@ async function start() {
       flow.onLog(e.payload);
     }),
     await listen<Prompt>("auth-prompt", (e) => flow.onPrompt(e.payload)),
-    await listen("auth-prompt-closed", () => flow.onPromptClosed()),
-    await listen<string>("toast", (e) => showToast(e.payload)),
     // Kayıtlı görünen şifre depoda bulunamadıysa işaret kaldırılır; liste tazelenir
     await listen("profiles-changed", () => reloadProfiles()),
+    await listen("auth-prompt-closed", () => flow.onPromptClosed()),
+    await listen<string>("toast", (e) => showToast(e.payload)),
     await listen<Health | null>("health", (e) => (health.value = e.payload)),
   ];
   const timer = window.setInterval(() => (now.value = Date.now()), 1000);

@@ -14,13 +14,15 @@ struct ocg_session {
      * DTLS channel is lost. Fortinet tunnels therefore stay on TLS. */
     int no_dtls;
     ocg_log_fn log;
+    ocg_reconnected_fn reconnected;
     void *ctx;
     char *servercert;
     int cmd_fd;
     const struct oc_ip_info *ip;
 };
 
-#define RECONNECT_TIMEOUT_SECS 300
+/* Bu süre içinde yeniden bağlanılamazsa tünel kapanır ve uygulama baştan bağlanır */
+#define RECONNECT_TIMEOUT_SECS 120
 #define RECONNECT_INTERVAL_SECS 10
 #define DTLS_ATTEMPT_PERIOD_SECS 60
 #define LOG_LINE_MAX 1024
@@ -43,6 +45,11 @@ static int validate_cb(void *priv, const char *reason) {
     struct ocg_session *s = priv;
     (void)reason;
     return openconnect_check_peer_cert_hash(s->vpn, s->servercert) == 0 ? 0 : 1;
+}
+
+static void reconnected_cb(void *priv) {
+    struct ocg_session *s = priv;
+    if (s->reconnected) s->reconnected(s->ctx);
 }
 
 /// Cookie verildiği için form beklenmez; gelirse reddet
@@ -79,6 +86,7 @@ ocg_session *ocg_connect(const char *protocol, const char *url, const char *cook
     }
     // Sistem CA deposuna güvenme: tek güven kaynağı parmak izi (validate_cb)
     openconnect_set_system_trust(s->vpn, 0);
+    openconnect_set_reconnected_handler(s->vpn, reconnected_cb);
     s->cmd_fd = openconnect_setup_cmd_pipe(s->vpn);
     if (openconnect_set_protocol(s->vpn, protocol) ||
         openconnect_parse_url(s->vpn, url) ||
@@ -87,6 +95,8 @@ ocg_session *ocg_connect(const char *protocol, const char *url, const char *cook
         ocg_free(s);
         return NULL;
     }
+    // setup_dtls'i çağırmamak yetmez: pause sonrası PPP döngüsü DTLS'i kendisi yeniden dener
+    if (s->no_dtls) openconnect_disable_dtls(s->vpn);
     if (openconnect_make_cstp_connection(s->vpn)) {
         fail(err, errlen, "sunucuya tünel bağlantısı kurulamadı");
         ocg_free(s);
@@ -126,14 +136,24 @@ int ocg_attach_tun(ocg_session *s, int fd) {
 }
 
 int ocg_run(ocg_session *s) {
-    return openconnect_mainloop(s->vpn, RECONNECT_TIMEOUT_SECS, RECONNECT_INTERVAL_SECS);
+    int rc;
+    // Ana döngü sadece pause'da (ocg_reconnect) 0 döner; tekrar girmek bağlantıyı yeniden kurar
+    do {
+        rc = openconnect_mainloop(s->vpn, RECONNECT_TIMEOUT_SECS, RECONNECT_INTERVAL_SECS);
+    } while (rc == 0);
+    return rc;
 }
 
-void ocg_cancel(ocg_session *s) {
-    if (s && s->cmd_fd >= 0) {
-        char cmd = OC_CMD_CANCEL;
-        (void)write(s->cmd_fd, &cmd, 1);
-    }
+static void send_cmd(ocg_session *s, char cmd) {
+    if (s && s->cmd_fd >= 0) (void)write(s->cmd_fd, &cmd, 1);
+}
+
+void ocg_cancel(ocg_session *s) { send_cmd(s, OC_CMD_CANCEL); }
+
+void ocg_reconnect(ocg_session *s) { send_cmd(s, OC_CMD_PAUSE); }
+
+void ocg_set_reconnected_handler(ocg_session *s, ocg_reconnected_fn fn) {
+    if (s) s->reconnected = fn;
 }
 
 void ocg_free(ocg_session *s) {

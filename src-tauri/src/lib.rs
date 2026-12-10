@@ -62,6 +62,8 @@ pub(crate) struct AppState {
     /// Bu oturumda bir tünel başlatıldı ve kullanıcı kapatmadı: uzantı "idle + hata"
     /// bildirirse bu beklenmedik bir kopmadır (Failed). Kullanıcı kopardığında false olur.
     tunnel_expected: AtomicBool,
+    /// Tünel bu bağlantıda en az bir kez kuruldu (ağ değişiminde Connecting'e dönse de korunur)
+    tunnel_was_up: AtomicBool,
     /// Uzantıdan alınan son log sırası (Status.log_seq; değişince arayüz logları çeker)
     log_seq: AtomicU64,
 }
@@ -253,8 +255,6 @@ pub(crate) fn do_connect(app: &AppHandle, id: &str) -> Result<(), String> {
     result
 }
 
-fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
-    let state = app.state::<AppState>();
 /// Profilde kayıtlı görünen sırrı okur. Depoda yoksa kayıtlı işaretini kaldırır ki arayüz
 /// "kayıtlı" göstermesin; her durumda sebebi bağlantı loguna yazar.
 fn load_secret(
@@ -285,6 +285,8 @@ fn platform_secret_store() -> &'static str {
     if cfg!(windows) { "Windows Kimlik Bilgisi Yöneticisi'nde" } else { "Keychain'de" }
 }
 
+fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
     let profile = state.store.get(id).ok_or("Profil bulunamadı")?;
     if tunnel_client::ext_status()? != "enabled" {
         return Err("Ağ uzantısı etkin değil. Ana pencereden etkinleştirin.".into());
@@ -307,9 +309,9 @@ fn platform_secret_store() -> &'static str {
     } else {
         None
     };
+    let creds = auth::Credentials { password, totp_secret };
     let res = auth::authenticate(&profile, creds, &ui)?;
 
-    let creds = auth::Credentials { password, totp_secret };
     if res.fingerprint.is_some() && res.fingerprint != profile.servercert {
         state.store.set_servercert(id, res.fingerprint.clone())?;
     }
@@ -322,6 +324,7 @@ fn platform_secret_store() -> &'static str {
     let url = if res.connect_url.is_empty() { auth::server_url(&profile.server) } else { res.connect_url.clone() };
     // Uzantı sunucuyu sadece bu parmak iziyle kabul eder (CA deposuna güvenmez)
     let servercert = res.fingerprint.clone().or_else(|| profile.servercert.clone()).ok_or("Sunucu sertifika parmak izi yok")?;
+    state.tunnel_was_up.store(false, Ordering::Relaxed);
     state.tunnel_expected.store(true, Ordering::Relaxed);
     tunnel_client::connect(&tunnel_client::ConnectRequest {
         url: &url,
@@ -769,6 +772,7 @@ pub fn run() {
                 last_status: Mutex::new(None),
                 panel_hidden_at: Mutex::new(None),
                 tunnel_expected: AtomicBool::new(false),
+                tunnel_was_up: AtomicBool::new(false),
                 log_seq: AtomicU64::new(0),
             });
 

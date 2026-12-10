@@ -11,6 +11,9 @@ typedef struct ocg_session ocg_session;
 /// Log satırı (level: 0 hata, 1 bilgi, 2 debug)
 typedef void (*ocg_log_fn)(void *ctx, int level, const char *line);
 
+/// openconnect kopan bağlantıyı yeniden kurduğunda çağrılır
+typedef void (*ocg_reconnected_fn)(void *ctx);
+
 /// Bağlanır (CSTP). Başarıda oturum, hatada NULL döner ve err'e mesaj yazar.
 /// servercert zorunlu: sunucu sadece kimlik doğrulamada görülen parmak iziyle kabul edilir.
 ocg_session *ocg_connect(const char *protocol, const char *url, const char *cookie,
@@ -37,6 +40,11 @@ int ocg_attach_tun(ocg_session *s, int fd);
 int ocg_run(ocg_session *s);
 /// Başka bir thread'den güvenle çağrılır: ana döngüyü bitirir.
 void ocg_cancel(ocg_session *s);
+/// Başka bir thread'den güvenle çağrılır: bağlantıyı kapatıp hemen yeniden kurar
+/// (ağ değiştiğinde eski soket ölü kalır; DPD'yi beklemeden yeni yoldan bağlanır).
+void ocg_reconnect(ocg_session *s);
+/// ocg_run'dan önce çağrılmalı
+void ocg_set_reconnected_handler(ocg_session *s, ocg_reconnected_fn fn);
 void ocg_free(ocg_session *s);
 
 #endif

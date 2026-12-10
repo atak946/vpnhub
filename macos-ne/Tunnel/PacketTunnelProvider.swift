@@ -16,11 +16,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var readSource: DispatchSourceRead?
     private var cancelled = false
     private let ioQueue = DispatchQueue(label: "com.vpnhub.tunnel.io")
+    private var pathObserver: NSKeyValueObservation?
+    private var lastPath: NWPath?
+    private var pathGeneration = 0
+    private var awaitingReconnect = false
 
     private static let afHeaderLen = 4
     private static let socketBufferBytes: Int32 = 4 * 1024 * 1024
     private static let maxPacket = 65536
     static let errorDomain = "com.vpnhub.tunnel"
+    /// Ağ yolu kısa sürede birkaç kez değişebilir (Wi-Fi geçişi): son değişiklikten sonra beklenir
+    private static let pathSettleDelay: DispatchTimeInterval = .seconds(2)
 
     enum TunnelError: Int {
         case missingOption = 1
@@ -64,6 +70,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return fail(TunnelError.connectFailed.error("Sunucuya tünel kurulamadı: \(detail)\(reason)"), completionHandler)
             }
             session = s
+            ocg_set_reconnected_handler(s, reconnectedCallback)
             guard let gateway = ocg_gateway_addr(s).map({ String(cString: $0) }) else {
                 teardown()
                 return fail(TunnelError.noGateway.error("Sunucunun IP adresi alınamadı"), completionHandler)
@@ -83,6 +90,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 record("== tünel kuruldu")
                 completionHandler(nil)
+                observePath()
                 Thread.detachNewThread { [self] in runMainLoop(s) }
             }
         }
@@ -91,6 +99,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         record("== tünel kapatılıyor (sebep \(reason.rawValue))")
         cancelled = true
+        stopObservingPath()
         if let s = session { ocg_cancel(s) }
         // Ana döngü thread'i çıkınca kaynakları bırakır
         ioQueue.asyncAfter(deadline: .now() + 1) { completionHandler() }
@@ -117,6 +126,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let rc = ocg_run(s)
         record("== openconnect ana döngüsü bitti (\(rc))")
         ioQueue.async { [self] in
+            stopObservingPath()
             teardown()
             logs.setSecret(nil)
             guard !cancelled else { return }
@@ -146,6 +156,59 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         readSource = nil
         if bridgeFd >= 0 { close(bridgeFd); bridgeFd = -1 }
         if let s = session { ocg_free(s); session = nil }
+    }
+
+    // MARK: - Ağ değişikliği
+
+    /// Ağ değişince (Wi-Fi değişimi, uykudan uyanma, kablo) openconnect'in soketi eski
+    /// arayüzde ölü kalır ve DPD fark edene kadar tünel "bağlı" görünür ama trafik geçmez.
+    /// Yol değişince bağlantı hemen yeni yoldan kurulur; bu sürede durum "reasserting" olur.
+    private func observePath() {
+        ioQueue.async { [self] in
+            lastPath = defaultPath
+            awaitingReconnect = false
+            pathObserver = observe(\.defaultPath, options: [.new]) { [weak self] provider, _ in
+                guard let self else { return }
+                let path = provider.defaultPath
+                self.ioQueue.async { self.pathChanged(path) }
+            }
+        }
+    }
+
+    private func stopObservingPath() {
+        pathObserver?.invalidate()
+        pathObserver = nil
+    }
+
+    private func pathChanged(_ path: NWPath?) {
+        guard session != nil, !cancelled else { return }
+        guard let path, path.status == .satisfied else {
+            if !reasserting { record("== ağ bağlantısı yok, bekleniyor") }
+            reasserting = true
+            return
+        }
+        if let last = lastPath, last.status == .satisfied, path.isEqual(to: last), !reasserting { return }
+        lastPath = path
+        reasserting = true
+        pathGeneration += 1
+        let generation = pathGeneration
+        ioQueue.asyncAfter(deadline: .now() + Self.pathSettleDelay) { [self] in
+            guard generation == pathGeneration, let s = session, !cancelled else { return }
+            record("== ağ değişti, yeniden bağlanılıyor")
+            awaitingReconnect = true
+            ocg_reconnect(s)
+        }
+    }
+
+    fileprivate func didReconnect() {
+        ioQueue.async { [self] in finishReconnect() }
+    }
+
+    private func finishReconnect() {
+        guard !cancelled else { return }
+        awaitingReconnect = false
+        record("== yeniden bağlandı")
+        reasserting = false
     }
 
     // MARK: - Ağ ayarları
@@ -278,7 +341,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             packets.append(Data(buf[Self.afHeaderLen..<n]))
             protocols.append(NSNumber(value: af))
         }
-        if !packets.isEmpty { packetFlow.writePackets(packets, withProtocols: protocols) }
+        guard !packets.isEmpty else { return }
+        // Bağlantı DTLS/ESP üzerinden dönerse openconnect haber vermez: gelen paket yeterli kanıt
+        if awaitingReconnect { finishReconnect() }
+        packetFlow.writePackets(packets, withProtocols: protocols)
     }
 
     private func readFromSystem() {
@@ -307,6 +373,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let safe = logs.add(line)
         os_log("%{public}@", log: osLog, type: level == 0 ? .error : .default, safe)
     }
+}
+
+/// ocglue yeniden bağlanma callback'i (C ABI, openconnect ana döngü thread'inden)
+private let reconnectedCallback: ocg_reconnected_fn = { ctx in
+    guard let ctx else { return }
+    Unmanaged<PacketTunnelProvider>.fromOpaque(ctx).takeUnretainedValue().didReconnect()
 }
 
 /// ocglue log callback'i (C ABI)

@@ -1,6 +1,7 @@
 //! Bağlantı izleme: durum geçişlerinde bildirim, beklenmedik kopmada yeniden
 //! bağlanma ve bağlıyken düzenli sağlık kontrolü.
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,19 +20,49 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Transition {
+    Connected,
+    /// Ağ değişiminden sonra aynı tünel geri geldi
+    Recovered,
+    /// Kurulmuş tünel hatayla kapandı
+    Dropped,
+    Other,
+}
+
+/// Kurulu tünel kapanırken ara durumlardan geçebilir (Connected -> Connecting -> Failed),
+/// bu yüzden sadece önceki duruma değil tünelin daha önce kurulup kurulmadığına bakılır.
+fn classify(prev: VpnState, cur: VpnState, was_up: bool) -> Transition {
+    match cur {
+        _ if prev == cur => Transition::Other,
+        VpnState::Connected if was_up => Transition::Recovered,
+        VpnState::Connected => Transition::Connected,
+        // Kullanıcı kopardığında durum Failed değil Idle olur
+        VpnState::Failed if was_up => Transition::Dropped,
+        _ => Transition::Other,
+    }
+}
+
 /// refresh_status'tan her durum değişikliğinde çağrılır
 pub fn on_status_change(app: &AppHandle, prev: Option<&Status>, cur: Option<&Status>) {
-    let (Some(prev), Some(cur)) = (prev, cur) else { return };
+    let Some(cur) = cur else { return };
+    let was_up_flag = &app.state::<AppState>().tunnel_was_up;
+    let was_up = match cur.state {
+        VpnState::Connected => was_up_flag.swap(true, Ordering::Relaxed),
+        VpnState::Idle | VpnState::Failed => was_up_flag.swap(false, Ordering::Relaxed),
+        VpnState::Connecting | VpnState::Disconnecting => was_up_flag.load(Ordering::Relaxed),
+    };
+    let Some(prev) = prev else { return };
     let same_profile = prev.profile_id.is_some() && prev.profile_id == cur.profile_id;
     let name = cur.profile_name.clone().unwrap_or_else(|| "VPN".into());
 
-    if cur.state == VpnState::Connected && prev.state != VpnState::Connected {
-        notify(app, &format!("{name} bağlandı"), "Tünel kuruldu.");
-        return;
-    }
-    // Kullanıcı kopardığında durum Idle olur; Connected -> Failed (uzantı hatayla kapandı) beklenmedik kopmadır
-    if !(same_profile && prev.state == VpnState::Connected && cur.state == VpnState::Failed) {
-        return;
+    match classify(prev.state, cur.state, was_up) {
+        Transition::Connected => return notify(app, &format!("{name} bağlandı"), "Tünel kuruldu."),
+        Transition::Recovered => {
+            return notify(app, &format!("{name} yeniden bağlandı"), "Ağ değişikliğinden sonra tünel geri geldi.")
+        }
+        Transition::Dropped if same_profile => {}
+        Transition::Dropped | Transition::Other => return,
     }
     let settings = app.state::<AppState>().settings_store.load();
     let reason = cur.last_error.clone().unwrap_or_else(|| "Bağlantı beklenmedik şekilde kapandı.".into());
@@ -81,4 +112,33 @@ fn check_once(app: &AppHandle) -> Option<Health> {
     let (ok, latency_ms) = health::probe(&host);
     let checked_at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Some(Health { profile_id: id, host, ok, latency_ms, checked_at })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_is_detected_through_intermediate_states() {
+        for prev in [VpnState::Connected, VpnState::Connecting, VpnState::Disconnecting] {
+            assert_eq!(classify(prev, VpnState::Failed, true), Transition::Dropped);
+        }
+    }
+
+    #[test]
+    fn failed_first_attempt_is_not_a_drop() {
+        assert_eq!(classify(VpnState::Connecting, VpnState::Failed, false), Transition::Other);
+    }
+
+    #[test]
+    fn recovery_differs_from_first_connect() {
+        assert_eq!(classify(VpnState::Connecting, VpnState::Connected, false), Transition::Connected);
+        assert_eq!(classify(VpnState::Connecting, VpnState::Connected, true), Transition::Recovered);
+    }
+
+    #[test]
+    fn user_disconnect_and_repeats_are_ignored() {
+        assert_eq!(classify(VpnState::Disconnecting, VpnState::Idle, true), Transition::Other);
+        assert_eq!(classify(VpnState::Connected, VpnState::Connected, true), Transition::Other);
+    }
 }
