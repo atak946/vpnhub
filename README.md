@@ -1,10 +1,11 @@
 # VPN Hub
 
-Farklı firmaların VPN'lerine (Ivanti/Pulse, FortiGate, GlobalProtect, AnyConnect, F5…) her biri için
+Farklı firmaların VPN'lerine (Ivanti/Pulse, FortiGate, GlobalProtect, AnyConnect, F5, OpenVPN…) her biri için
 ayrı resmi istemci kurmadan, menü çubuğundaki tek bir uygulamadan bağlanmak için. Aynı anda tek
 bağlantı açıktır: "A'ya bağlan → kopar → B'ye bağlan" ya da tek tıkla geçiş.
 
-Tünel [OpenConnect](https://www.infradead.org/openconnect/) ile kurulur ve macOS'un yönettiği,
+Tünel [OpenConnect](https://www.infradead.org/openconnect/) ya da (OpenVPN profillerinde)
+[OpenVPN 3](https://github.com/OpenVPN/openvpn3) çekirdeğiyle kurulur ve macOS'un yönettiği,
 App Sandbox'lı bir **Network Extension** sistem uzantısında çalışır. Uygulamanın kurduğu ayrı bir
 root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren betik çalıştırmaz.
 
@@ -13,6 +14,8 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 ## Özellikler
 
 - **Profiller:** sunucu, VPN türü, kullanıcı adı. Şifre macOS Keychain'de durur.
+- **OpenVPN:** sağlayıcının `.ovpn` profilini seç. Kullanıcı adı/şifre, `static-challenge` ve sunucunun
+  sorduğu ek kod (CRV1) desteklenir; TOTP anahtarı kayıtlıysa kod otomatik girilir.
 - **Adım adım bağlantı:** realm seçimi, doğrulama kodu (OTP) ve sertifika onayı aynı pencerede sorulur. Seçilen realm profile kaydedilir.
 - **TOTP (isteğe bağlı):** Authenticator anahtarını Keychain'e kaydedersen kod otomatik üretilir.
   Bu, ikinci faktörü bu Mac'e taşır; kurumunun politikasına uygun olduğundan emin ol.
@@ -56,6 +59,7 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 Windows'ta bilinen kısıtlar:
 - Juniper/Pulse Host Checker taklidi yok (`tncc-emulate.py` macOS'ta). Sunucu Host Checker istiyorsa bağlanılamaz.
 - TOTP anahtarı ve şifreler Windows Kimlik Bilgisi Yöneticisi'nde durur.
+- OpenVPN profillerinde sadece IPv4 adres ve rotaları uygulanır (openconnect'teki gibi).
 
 ## Kullanım
 
@@ -65,6 +69,11 @@ Windows'ta bilinen kısıtlar:
   - IP adresiyle bağlanılan sunucularda (örn. FortiGate) ilk bağlantıda sunucu sertifikasının parmak izi gösterilir.
     Onaylarsan profile kaydedilir; sertifika değişirse bağlantı reddedilir.
 - **Ivanti/Pulse "Host Checker not supported" hatası:** profilde türü **Juniper Network Connect** (`nc`) yap.
+- **OpenVPN:** türü **OpenVPN** seç ve `.ovpn` dosyasını göster.
+  - Sertifika ve anahtarlar profile gömülü olmalı (`<ca>…</ca>`); ayrı dosyalara başvuran profiller reddedilir.
+  - Bu bilgisayarda betik çalıştıran ya da dosya yazan satırlar (`up`, `down`, `script-security`, `log` …) içe aktarırken çıkarılır.
+  - Profil metni uygulama verilerinde sadece kullanıcının okuyabileceği bir dosyada durur (`ovpn/<profil>.ovpn`); şifre Keychain'de.
+  - Sadece `dev tun` (katman 3). Harici PKI / akıllı kart desteklenmiyor.
 - **Gelişmiş (profil):** split tunnel ağları (CIDR), VPN DNS alan adları, sağlık kontrolü adresi, TOTP anahtarı.
 
 ## Güvenlik modeli
@@ -80,6 +89,8 @@ Windows'ta bilinen kısıtlar:
   - Rota ve DNS ayarları Apple'ın API'siyle yapılır.
   - Sunucuyu sistemin CA deposuyla değil, kimlik doğrulamada görülen parmak iziyle doğrular.
 - **Cookie:** Komut satırı argümanlarına ve loglara yazılmaz; loglarda maskelenir.
+- **OpenVPN:** Profil, şifre ve OTP cevabı uzantıya tünel başlatma seçenekleriyle gider; OpenVPN 3 çekirdeği
+  uzantının içinde çalışır, sistem ayarlarına kendisi dokunmaz (adres, rota ve DNS'i uzantı Apple'ın API'siyle uygular).
 
 ### Windows
 
@@ -91,6 +102,9 @@ Windows'ta bilinen kısıtlar:
   - Pipe'a sadece oturum açmış kullanıcılar bağlanabilir.
   - Hizmet, bağlanan sürecin kurulum klasöründeki `vpnhub.exe` olduğunu doğrular.
   - Hizmet keyfi komut ya da betik almaz; sadece doğrulanmış bağlantı bilgisi (cookie, sunucu, parmak izi, rotalar) alır.
+  - OpenVPN profilleri `vpnhub-ovpn.exe` (OpenVPN 3 çekirdeği + Wintun) ile kurulur. Hizmet profili yeniden denetler:
+    betik/dosya satırı ya da dışarıdaki dosyaya başvuru varsa reddeder. Sunucunun gönderdiği adres, rota ve DNS
+    doğrulanıp openconnect'teki gibi `vpnc-script-win.js` ile uygulanır.
 - **Sınır:** Windows'ta aynı kullanıcıda çalışan zararlı bir program, kullanıcının kendi süreçlerine kod enjekte edebilir.
   Bu yüzden istemci doğrulaması macOS'taki imza denetimi kadar güçlü değildir.
 
@@ -110,7 +124,8 @@ VPN Hub.app
 |---|---|
 | `src/` | Vue 3 arayüzü: ana pencere, menü çubuğu paneli, bağlantı akışı |
 | `src-tauri/` | Rust: kimlik doğrulama (`auth.rs`), TOTP, profiller ve Keychain, uzantı istemcisi (`tunnel_client.rs`), güncelleme |
-| `proto/` | Ortak tipler ve doğrulama (CIDR, alan adı) |
+| `proto/` | Ortak tipler ve doğrulama (CIDR, alan adı, `.ovpn` profili) |
+| `ovpn/` | OpenVPN 3 çekirdeği sarmalayıcısı (C API `ovpnglue.h`), Windows'ta `vpnhub-ovpn.exe`; bağımlılık betikleri |
 | `macos-ne/` | Xcode projesi (`xcodegen`): ağ uzantısı (`Tunnel/`) ve kontrol aracı (`Host/`) |
 | `winsvc/` | Windows tünel hizmeti (`vpnhub-service.exe`): named pipe sunucusu, openconnect + Wintun yönetimi |
 | `src-tauri/windows/`, `tauri.windows.conf.json` | Windows kurucusu (NSIS): hizmet kurulum kancaları, openconnect kaynakları |
@@ -118,7 +133,9 @@ VPN Hub.app
 
 ## Geliştirme
 
-Gerekenler: Xcode, `xcodegen`, Rust, Node.js, Homebrew `openconnect`. İmzalama için Apple Developer hesabı gerekir:
+Gerekenler: Xcode, `xcodegen`, `cmake`, Rust, Node.js, Homebrew `openconnect`.
+OpenVPN 3 çekirdeği ve bağımlılıkları (OpenSSL, lz4 …) ilk derlemede `ovpn/scripts/build-macos.sh` ile
+kaynaktan derlenir (birkaç dakika; sonuç `ovpn/build/` altında saklanır). İmzalama için Apple Developer hesabı gerekir:
 ağ uzantısı yetkisi profil ister.
 
 ```sh

@@ -24,6 +24,24 @@ LGPL kapsamındaki kütüphaneler ayrı dosyalardır ve değiştirilmiş sürüm
 | LibTomCrypt | Unlicense / public domain | https://github.com/libtom/libtomcrypt |
 | LibTomMath | Unlicense / public domain | https://github.com/libtom/libtommath |
 
+### OpenVPN (uzantıya statik olarak bağlı)
+
+OpenVPN profilleri için ağ uzantısı OpenVPN 3 çekirdeğini ve bağımlılıklarını **statik** olarak
+içerir. Kaynaklar `ovpn/scripts/deps.env`'deki sabit sürümlerden, değiştirilmeden derlenir
+(asio'ya OpenVPN 3'ün kendi deposundaki yamalar uygulanır).
+
+| Bileşen | Lisans | Kaynak |
+|---|---|---|
+| OpenVPN 3 core | MPL-2.0 (AGPL-3.0 ile çift lisanslı; VPN Hub MPL-2.0 koşullarını kullanır) | https://github.com/OpenVPN/openvpn3 |
+| OpenSSL 3.5 | Apache-2.0 | https://github.com/openssl/openssl |
+| asio (yamalı) | BSL-1.0 | https://github.com/chriskohlhoff/asio |
+| lz4 | BSD-2-Clause | https://github.com/lz4/lz4 |
+| fmt | MIT | https://github.com/fmtlib/fmt |
+| xxHash | BSD-2-Clause | https://github.com/Cyan4973/xxHash |
+
+MPL-2.0 dosya düzeyinde geçerlidir: OpenVPN 3 kaynak dosyaları değiştirilmemiştir ve
+yukarıdaki adresten (sabit commit: `ovpn/scripts/deps.env`) alınabilir.
+
 Uygulama arayüzü Tauri (MIT / Apache-2.0) ve Vue (MIT) ile yazılmıştır; Rust ve npm
 bağımlılıklarının lisansları `Cargo.lock` ve `package-lock.json` içindeki paketlerdedir.
 
@@ -40,5 +58,6 @@ Windows kurucusu `openconnect\` klasörüne aşağıdakileri koyar. Bunlar deği
 | MSYS2 paketinin DLL bağımlılıkları (GnuTLS, Nettle, GMP, p11-kit, libtasn1, libidn2, libunistring, gettext/libintl, libiconv, libxml2, zlib, lz4, libwinpthread vb.; tam liste kurulumdaki DLL'lerdir) | Her biri kendi lisansıyla: çoğu LGPL, bir kısmı MIT/BSD/zlib | https://packages.msys2.org |
 | Wintun (`wintun.dll`, WireGuard LLC tarafından imzalı) | Wintun Prebuilt Binaries License: değiştirilmemiş DLL'in yazılımla birlikte dağıtımına izin verir | https://www.wintun.net |
 | `vpnc-script-win.js` (openconnect/vpnc-scripts) | GPL-2.0-or-later (ayrı betik olarak çalıştırılır) | https://gitlab.com/openconnect/vpnc-scripts |
+| `vpnhub-ovpn.exe`: OpenVPN 3 core (MPL-2.0), asio (BSL-1.0, yamalı), fmt (MIT), xxHash (BSD-2-Clause), `tap-windows.h` (MIT) ile derlenir; OpenSSL (Apache-2.0) ve lz4 (BSD-2-Clause) DLL'leri MSYS2'den | Yukarıdaki lisanslar | `ovpn/` ve https://github.com/OpenVPN/openvpn3 |
 
 LGPL kapsamındaki DLL'ler ayrı dosyalardır ve değiştirilmiş sürümleriyle yer değiştirilebilir.
