@@ -70,6 +70,9 @@ jobs:
           set -euo pipefail
           root="$(cygpath -u "$GITHUB_WORKSPACE")"
           dest="$root/windows-deps/openconnect"
+          # cmake paketi libarchive'in unzip'ini (bsdunzip) PATH'te öne alıyor; openconnect'in
+          # Makefile'ı Info-ZIP seçeneği (-DD) kullanır: MSYS'in unzip'i önde olsun
+          mkdir -p /tmp/infozip && ln -sf /usr/bin/unzip /tmp/infozip/unzip && export PATH="/tmp/infozip:$PATH"
           mkdir -p "$dest" /tmp/oc && cd /tmp/oc
           # infradead.org GitHub runner'larından zaman zaman erişilemiyor: yeniden dene, olmazsa
           # aynı dosyanın depodaki kopyası (build-deps ön sürümü). İki durumda da SHA256 doğrulanır.
