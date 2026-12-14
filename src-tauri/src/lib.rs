@@ -43,6 +43,8 @@ const PANEL_GAP: f64 = 0.0;
 const PANEL_REOPEN_GUARD: Duration = Duration::from_millis(300);
 /// Tray konumu bilinmezken (kısayol) panelin ekranın sağ üstündeki yeri
 const PANEL_FALLBACK_MARGIN: f64 = 12.0;
+/// Panelin ekran kenarına en fazla yaklaşacağı mesafe (ikon kenardayken)
+const PANEL_SCREEN_MARGIN: f64 = 4.0;
 const MENU_BAR_HEIGHT: f64 = 30.0;
 /// Tünel açıkken uzantı loglarının çekilme aralığı
 const LOG_POLL: Duration = Duration::from_secs(2);
@@ -148,43 +150,90 @@ fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     if recently_hidden {
         return;
     }
-    let scale = w.scale_factor().unwrap_or(1.0);
     let state = app.state::<AppState>();
     if let Some(r) = rect {
         *state.last_tray_rect.lock().unwrap() = Some(r);
     }
     let anchor = *state.last_tray_rect.lock().unwrap();
-    let position = match anchor {
-        Some(r) => {
-            let pos = r.position.to_physical::<f64>(scale);
-            let size = r.size.to_physical::<f64>(scale);
-            let x = pos.x + size.width / 2.0 - PANEL_WIDTH * scale / 2.0;
-            // İkon ekranın alt yarısındaysa (Windows görev çubuğu) panel ikonun üstünde açılır
-            let screen_mid = w
-                .monitor_from_point(pos.x, pos.y)
-                .ok()
-                .flatten()
-                .map(|m| m.position().y as f64 + m.size().height as f64 / 2.0);
-            let below = screen_mid.is_none_or(|mid| pos.y < mid);
-            let y = if below {
-                pos.y + size.height + PANEL_GAP * scale
-            } else {
-                let height = w.outer_size().map(|s| s.height as f64).unwrap_or(0.0);
-                pos.y - height - PANEL_GAP * scale
-            };
-            Some((x, y))
-        }
-        None => w.primary_monitor().ok().flatten().map(|m| {
-            let (mp, ms) = (m.position(), m.size());
-            (mp.x as f64 + ms.width as f64 - (PANEL_WIDTH + PANEL_FALLBACK_MARGIN) * scale, mp.y as f64 + MENU_BAR_HEIGHT * scale)
-        }),
-    };
-    if let Some((x, y)) = position {
-        let _ = w.set_position(PhysicalPosition::new(x, y));
+    if let Some(pos) = panel_position(&w, anchor) {
+        let _ = w.set_position(pos);
     }
     let _ = w.show();
     let _ = w.set_focus();
     let _ = app.emit_to(PANEL_LABEL, "panel-shown", ());
+}
+
+/// Bir ekranın sınırları, o ekranın kendi ölçeğiyle mantıksal birimde
+struct Screen {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+}
+
+impl Screen {
+    fn of(m: &tauri::Monitor) -> Self {
+        let scale = m.scale_factor();
+        let (p, s) = (m.position(), m.size());
+        Self {
+            x: p.x as f64 / scale,
+            y: p.y as f64 / scale,
+            width: s.width as f64 / scale,
+            height: s.height as f64 / scale,
+            scale,
+        }
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    /// Ekranın mantıksal koordinatını pencereye verilecek konuma çevirir. macOS pencereyi
+    /// fiziksel konumla taşırken pencerenin o an bulunduğu ekranın ölçeğini kullanır; ölçeği
+    /// farklı iki ekranda panel kayar. Bu yüzden macOS'a mantıksal konum verilir. Windows'ta
+    /// fiziksel koordinatlar tüm ekranlarda ortaktır; hedef ekranın ölçeğiyle geri çevrilir.
+    fn to_window(&self, x: f64, y: f64) -> tauri::Position {
+        if cfg!(target_os = "macos") {
+            tauri::Position::Logical(tauri::LogicalPosition::new(x, y))
+        } else {
+            tauri::Position::Physical(PhysicalPosition::new((x * self.scale).round() as i32, (y * self.scale).round() as i32))
+        }
+    }
+}
+
+/// Paneli ikonun altına (görev çubuğu alttaysa üstüne) ortalar ve ikonun bulunduğu ekranın
+/// içinde tutar: ikon ekran kenarına yakınsa panel yan ekrana taşmaz.
+fn panel_position(w: &tauri::WebviewWindow, anchor: Option<tauri::Rect>) -> Option<tauri::Position> {
+    let screens: Vec<Screen> = w.available_monitors().ok()?.iter().map(Screen::of).collect();
+    let Some(r) = anchor else {
+        // Kısayol, ikon konumu bilinmiyor: ana ekranın sağ üstü
+        let screen = w.primary_monitor().ok().flatten().map(|m| Screen::of(&m))?;
+        let x = screen.x + screen.width - PANEL_WIDTH - PANEL_FALLBACK_MARGIN;
+        return Some(screen.to_window(x, screen.y + MENU_BAR_HEIGHT));
+    };
+    // İkon dikdörtgeni, ikonun bulunduğu ekranın ölçeğiyle fiziksel birimde gelir. Hangi ekran
+    // olduğunu bulmak için her ekranı kendi ölçeğiyle dener.
+    let pos = r.position.to_physical::<f64>(1.0);
+    let size = r.size.to_physical::<f64>(1.0);
+    let screen = screens
+        .into_iter()
+        .find(|s| s.contains(pos.x / s.scale, pos.y / s.scale))
+        .or_else(|| w.primary_monitor().ok().flatten().map(|m| Screen::of(&m)))?;
+    let (ix, iy) = (pos.x / screen.scale, pos.y / screen.scale);
+    let (iw, ih) = (size.width / screen.scale, size.height / screen.scale);
+
+    let max_x = screen.x + screen.width - PANEL_WIDTH - PANEL_SCREEN_MARGIN;
+    let x = (ix + iw / 2.0 - PANEL_WIDTH / 2.0).min(max_x).max(screen.x + PANEL_SCREEN_MARGIN);
+    // İkon ekranın alt yarısındaysa (Windows görev çubuğu) panel ikonun üstünde açılır
+    let below = iy < screen.y + screen.height / 2.0;
+    let y = if below {
+        iy + ih + PANEL_GAP
+    } else {
+        let height = w.outer_size().map(|s| s.height as f64).unwrap_or(0.0) / w.scale_factor().unwrap_or(1.0);
+        (iy - height - PANEL_GAP).max(screen.y)
+    };
+    Some(screen.to_window(x, y))
 }
 
 /// macOS: ana pencere açıkken Dock'ta görün, kapalıyken sadece menü çubuğunda kal
