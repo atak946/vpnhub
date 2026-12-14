@@ -20,6 +20,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var lastPath: NWPath?
     private var pathGeneration = 0
     private var awaitingReconnect = false
+    /// OpenVPN profili: openconnect yerine OpenVPN 3 çekirdeği (OpenVPNTunnel.swift)
+    private var openvpn: OpenVPNTunnel?
 
     private static let afHeaderLen = 4
     private static let socketBufferBytes: Int32 = 4 * 1024 * 1024
@@ -48,6 +50,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         func opt(_ k: String) -> String? { (options?[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         func missing(_ k: String) -> NSError {
             TunnelError.missingOption.error("Bağlantı bilgisi eksik: \(k). Uygulamadan yeniden bağlanın.")
+        }
+        if opt("protocol") == OpenVPNTunnel.protocolName {
+            cancelled = false
+            let tunnel = OpenVPNTunnel(provider: self)
+            openvpn = tunnel
+            return tunnel.start(options: options ?? [:], completionHandler: completionHandler)
         }
         guard let url = opt("url") else { return fail(missing("url"), completionHandler) }
         guard let cookie = opt("cookie") else { return fail(missing("cookie"), completionHandler) }
@@ -100,6 +108,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         record("== tünel kapatılıyor (sebep \(reason.rawValue))")
         cancelled = true
         stopObservingPath()
+        if let tunnel = openvpn {
+            openvpn = nil
+            return tunnel.stop(completionHandler: completionHandler)
+        }
         if let s = session { ocg_cancel(s) }
         // Ana döngü thread'i çıkınca kaynakları bırakır
         ioQueue.asyncAfter(deadline: .now() + 1) { completionHandler() }
@@ -146,7 +158,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private static func looksLikeError(_ line: String) -> Bool {
+    static func looksLikeError(_ line: String) -> Bool {
         let l = line.lowercased()
         return !l.hasPrefix("==") && (l.contains("fail") || l.contains("error") || l.contains("denied") || l.contains("refused"))
     }
@@ -163,7 +175,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Ağ değişince (Wi-Fi değişimi, uykudan uyanma, kablo) openconnect'in soketi eski
     /// arayüzde ölü kalır ve DPD fark edene kadar tünel "bağlı" görünür ama trafik geçmez.
     /// Yol değişince bağlantı hemen yeni yoldan kurulur; bu sürede durum "reasserting" olur.
-    private func observePath() {
+    func observePath() {
         ioQueue.async { [self] in
             lastPath = defaultPath
             awaitingReconnect = false
@@ -175,13 +187,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func stopObservingPath() {
+    func stopObservingPath() {
         pathObserver?.invalidate()
         pathObserver = nil
     }
 
     private func pathChanged(_ path: NWPath?) {
-        guard session != nil, !cancelled else { return }
+        guard session != nil || openvpn != nil, !cancelled else { return }
         guard let path, path.status == .satisfied else {
             if !reasserting { record("== ağ bağlantısı yok, bekleniyor") }
             reasserting = true
@@ -193,14 +205,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         pathGeneration += 1
         let generation = pathGeneration
         ioQueue.asyncAfter(deadline: .now() + Self.pathSettleDelay) { [self] in
-            guard generation == pathGeneration, let s = session, !cancelled else { return }
-            record("== ağ değişti, yeniden bağlanılıyor")
-            awaitingReconnect = true
-            ocg_reconnect(s)
+            guard generation == pathGeneration, !cancelled else { return }
+            if let s = session {
+                record("== ağ değişti, yeniden bağlanılıyor")
+                awaitingReconnect = true
+                ocg_reconnect(s)
+            } else if let tunnel = openvpn {
+                record("== ağ değişti, yeniden bağlanılıyor")
+                awaitingReconnect = true
+                tunnel.reconnect()
+            }
         }
     }
 
-    fileprivate func didReconnect() {
+    func didReconnect() {
         ioQueue.async { [self] in finishReconnect() }
     }
 
@@ -282,16 +300,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return out
     }
 
-    private static func csv(_ s: String?) -> [String] {
+    static func csv(_ s: String?) -> [String] {
         (s ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    private static func words(_ s: String?) -> [String] {
+    static func words(_ s: String?) -> [String] {
         (s ?? "").split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init).filter { !$0.isEmpty }
     }
 
     /// "10.0.0.0/8" ya da "10.0.0.0/255.0.0.0" -> NEIPv4Route (IPv6 rotaları şimdilik atlanır)
-    private static func route(_ spec: String) -> NEIPv4Route? {
+    static func route(_ spec: String) -> NEIPv4Route? {
         let parts = spec.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2, !parts[0].contains(":") else { return nil }
         if parts[1].contains(".") { return NEIPv4Route(destinationAddress: parts[0], subnetMask: parts[1]) }
@@ -363,7 +381,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - Log
 
     /// Uzantının kendi olayları
-    private func record(_ text: String) {
+    func record(_ text: String) {
         let safe = logs.add(text)
         os_log("%{public}@", log: osLog, type: .default, safe)
     }

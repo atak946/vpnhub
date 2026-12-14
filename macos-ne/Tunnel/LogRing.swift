@@ -15,13 +15,18 @@ final class LogRing {
     private var lines: [Line] = []
     private var nextSeq: UInt64 = 1
     private let lock = NSLock()
-    /// Loglarda asla görünmemesi gereken değerler (cookie)
+    /// Loglarda asla görünmemesi gereken değerler (cookie, şifre, OTP)
     private var secrets: [String] = []
 
     func setSecret(_ value: String?) {
+        setSecrets(value.map { [$0] } ?? [])
+    }
+
+    func setSecrets(_ values: [String]) {
         lock.lock()
         defer { lock.unlock() }
-        secrets = value.map { [$0] } ?? []
+        // Çok kısa değerler maskelenmez: sıradan kelimeleri bozardı
+        secrets = values.filter { $0.count >= 4 }
     }
 
     /// Satırı ekler; sistem loguna da yazılabilmesi için maskelenmiş halini döner
@@ -55,7 +60,7 @@ final class LogRing {
     private func redact(_ text: String) -> String {
         var out = text
         for s in secrets where !s.isEmpty {
-            out = out.replacingOccurrences(of: s, with: "<cookie>")
+            out = out.replacingOccurrences(of: s, with: "<gizli>")
         }
         let pattern = #"(?i)\b(DSID|DSFirstAccess|DSLastAccess|SVPNCOOKIE|webvpn|SESSID|portal-userauthcookie)=[^;\s'"]+"#
         if let re = try? NSRegularExpression(pattern: pattern) {

@@ -44,11 +44,16 @@ targets:
         INFOPLIST_FILE: Tunnel/Info.plist
         CODE_SIGN_ENTITLEMENTS: Tunnel/Tunnel.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Tunnel/Tunnel-Bridging-Header.h
-        HEADER_SEARCH_PATHS: /opt/homebrew/opt/openconnect/include
-        LIBRARY_SEARCH_PATHS: /opt/homebrew/opt/openconnect/lib
-        OTHER_LDFLAGS: -lopenconnect
+        HEADER_SEARCH_PATHS: /opt/homebrew/opt/openconnect/include $(SRCROOT)/../ovpn/src
+        # OpenVPN 3 çekirdeği: ovpn/scripts/build-macos.sh (statik, OpenSSL ve lz4 dahil)
+        LIBRARY_SEARCH_PATHS: /opt/homebrew/opt/openconnect/lib $(SRCROOT)/../ovpn/build/macos-arm64/lib
+        OTHER_LDFLAGS: -lopenconnect -lvpnhub_ovpn -lc++ -framework SystemConfiguration -framework CoreServices -framework IOKit -framework Security
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      - name: Build OpenVPN core
+        script: '"$SRCROOT/../ovpn/scripts/build-macos.sh"'
+        basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Embed openconnect
         script: '"$SRCROOT/scripts/embed-openconnect.sh"'

@@ -13,3 +13,5 @@ macos-ne/VPNHubNE.xcodeproj/
 # Windows paketi: CI doldurur
 windows-deps/
 src-tauri/binaries/
+# ovpn: OpenVPN 3 çekirdeği bağımlılıkları ve derleme
+ovpn/build/

@@ -189,7 +189,7 @@ func connect() -> Never {
     let profileID = field("profile_id")
     let profileName = field("profile_name")
     // Uzantıya giden anahtarlar (sözleşme: dns_domains -> dnsDomains)
-    let options: [String: NSObject] = [
+    var options: [String: NSObject] = [
         "url": field("url") as NSString,
         "cookie": field("cookie") as NSString,
         "protocol": field("protocol") as NSString,
@@ -199,12 +199,17 @@ func connect() -> Never {
         "profile_id": profileID as NSString,
         "profile_name": profileName as NSString,
     ]
+    // OpenVPN: profil metni ve kimlik bilgileri (cookie gibi sadece stdin'den gelir)
+    for key in ["config", "username", "password", "response", "dynamic_cookie", "key_password"] {
+        let v = field(key)
+        if !v.isEmpty { options[key] = v as NSString }
+    }
 
     loadManager { existing in
         let m = existing ?? NETunnelProviderManager()
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = extensionID
-        proto.serverAddress = URL(string: field("url"))?.host ?? "VPN Hub"
+        proto.serverAddress = URL(string: field("url"))?.host ?? (field("server").isEmpty ? "VPN Hub" : field("server"))
         proto.providerConfiguration = ["profile_id": profileID, "profile_name": profileName]
         m.protocolConfiguration = proto
         m.localizedDescription = "VPN Hub"
