@@ -44,7 +44,13 @@ fn mask_of(len: u8) -> std::net::Ipv4Addr {
 
 /// openconnect'in çağırdığı giriş noktası. Dönüş: vpnc-script'in çıkış kodu.
 pub fn run() -> i32 {
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    apply(&std::env::vars().collect())
+}
+
+/// vpnc-script'i verilen ortamla çalıştırır (openconnect'in ortamı ya da OpenVPN'in gönderdiği
+/// ayarlardan servisin kurduğu ortam). "reason" ortamda olmalı.
+pub fn apply(env: &BTreeMap<String, String>) -> i32 {
+    let env = env.clone();
     let reason = env.get("reason").cloned().unwrap_or_default();
     if reason == "connect" {
         save_state(&env);

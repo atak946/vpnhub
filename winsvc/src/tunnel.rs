@@ -1,9 +1,10 @@
-//! openconnect.exe sürecini yönetir: tek tünel, durum, 2000 satırlık log.
+//! Tünel sürecini yönetir (openconnect.exe ya da OpenVPN için vpnhub-ovpn.exe, bkz. ovpn.rs):
+//! tek tünel, durum, 2000 satırlık log.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,17 +28,21 @@ const INTERFACE_NAME: &str = "VPNHub";
 const COOKIE_NAMES: &[&str] = &["DSID", "DSFirstAccess", "DSLastAccess", "SVPNCOOKIE", "webvpn", "authcookie", "MRHSession"];
 
 pub struct Inner {
-    state: State,
-    profile_id: Option<String>,
-    profile_name: Option<String>,
-    connected_since: Option<u64>,
-    last_error: Option<String>,
-    child: Option<Child>,
-    child_pid: Option<u32>,
+    pub(crate) state: State,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) profile_name: Option<String>,
+    pub(crate) connected_since: Option<u64>,
+    pub(crate) last_error: Option<String>,
+    pub(crate) child: Option<Child>,
+    pub(crate) child_pid: Option<u32>,
     logs: VecDeque<LogLine>,
     log_seq: u64,
-    /// Aktif oturumun cookie'si: sadece loglarda maskelemek için bellekte
-    cookie: Option<String>,
+    /// Aktif oturumun cookie'si / şifresi: sadece loglarda maskelemek için bellekte
+    pub(crate) secrets: Vec<String>,
+    /// Loglarda ve hatalarda süreç adı (openconnect | OpenVPN)
+    pub(crate) engine: &'static str,
+    /// vpnhub-ovpn.exe'nin stdin'i: "stop" ve ayar cevapları buradan gider (openconnect'te yok)
+    pub(crate) control: Option<Arc<Mutex<ChildStdin>>>,
 }
 
 pub type Shared = Arc<Mutex<Inner>>;
@@ -53,20 +58,22 @@ pub fn new_shared() -> Shared {
         child_pid: None,
         logs: VecDeque::new(),
         log_seq: 0,
-        cookie: None,
+        secrets: Vec::new(),
+        engine: "openconnect",
+        control: None,
     }))
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Bilinen çerez değerlerini ve aktif cookie'yi maskeler
-fn mask(line: &str, cookie: Option<&str>) -> String {
-    let mut out = match cookie {
-        Some(c) if !c.is_empty() => line.replace(c, "<cookie>"),
-        _ => line.to_string(),
-    };
+/// Bilinen çerez değerlerini ve aktif oturumun sırlarını maskeler
+pub(crate) fn mask(line: &str, secrets: &[String]) -> String {
+    let mut out = line.to_string();
+    for s in secrets.iter().filter(|s| s.len() >= 4) {
+        out = out.replace(s.as_str(), "<gizli>");
+    }
     for name in COOKIE_NAMES {
         let key = format!("{name}=");
         let mut from = 0;
@@ -82,7 +89,7 @@ fn mask(line: &str, cookie: Option<&str>) -> String {
 
 pub fn push_log(inner: &mut Inner, text: impl Into<String>) {
     inner.log_seq += 1;
-    let text = mask(&text.into(), inner.cookie.as_deref());
+    let text = mask(&text.into(), &inner.secrets);
     inner.logs.push_back(LogLine { seq: inner.log_seq, ts: now(), text });
     while inner.logs.len() > MAX_LOG_LINES {
         inner.logs.pop_front();
@@ -110,13 +117,13 @@ fn looks_connected(line: &str) -> bool {
     l.contains("configured as") || (l.contains("connected") && l.contains(" as ") && l.contains("using"))
 }
 
-fn looks_error(line: &str) -> bool {
+pub(crate) fn looks_error(line: &str) -> bool {
     let l = line.to_lowercase();
     l.contains("fail") || l.contains("error") || l.contains("denied") || l.contains("refused")
 }
 
 /// Temiz ortam: kullanıcıdan gelebilecek değişkenler SYSTEM süreçlerine geçmesin
-fn clean_env(cmd: &mut Command, p: &ConnectParams) {
+pub(crate) fn clean_env(cmd: &mut Command, p: &ConnectParams) {
     let sys32 = paths::system32();
     let root = sys32.parent().map(|r| r.to_path_buf()).unwrap_or_default();
     cmd.env_clear()
@@ -159,6 +166,11 @@ WScript.Quit(sh.Run('\"{escaped}\" vpnc-wrapper', 0, true));
 
 pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
     validate_connect(&p)?;
+    if p.protocol == vpnhub_proto::ovpn::PROTOCOL {
+        // Tek tünel: açık olanı kapat
+        stop(shared, STOP_GRACE);
+        return crate::ovpn::connect(shared, p);
+    }
     let oc = paths::openconnect_exe()?;
     if !oc.is_file() {
         return Err("openconnect.exe bulunamadı. VPN Hub'ı yeniden kurun.".into());
@@ -215,7 +227,9 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
         inner.last_error = None;
         inner.child = Some(child);
         inner.child_pid = Some(pid);
-        inner.cookie = Some(p.cookie.clone());
+        inner.secrets = vec![p.cookie.clone()];
+        inner.engine = "openconnect";
+        inner.control = None;
         push_log(&mut inner, format!("== {} ({}) bağlanıyor: {}", p.profile_name, p.protocol, p.url));
         if !p.routes.is_empty() {
             push_log(&mut inner, format!("== split tunnel: {}", p.routes.join(", ")));
@@ -240,7 +254,7 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
                     inner.connected_since = Some(now());
                 }
                 if looks_error(&line) {
-                    let masked = mask(&line, inner.cookie.as_deref());
+                    let masked = mask(&line, &inner.secrets);
                     inner.last_error = Some(masked);
                 }
                 push_log(&mut inner, line);
@@ -254,7 +268,7 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
 }
 
 /// Süreç bitişini izler; beklenmedik bitişte Failed
-fn watch_exit(shared: &Shared, pid: u32) {
+pub(crate) fn watch_exit(shared: &Shared, pid: u32) {
     loop {
         thread::sleep(EXIT_POLL);
         let mut inner = shared.lock().unwrap();
@@ -270,16 +284,18 @@ fn watch_exit(shared: &Shared, pid: u32) {
         inner.child = None;
         inner.child_pid = None;
         inner.connected_since = None;
-        inner.cookie = None;
+        inner.secrets.clear();
+        inner.control = None;
         if was == State::Disconnecting {
             inner.state = State::Idle;
             push_log(&mut inner, "== bağlantı kapatıldı");
         } else {
             inner.state = State::Failed;
             if inner.last_error.is_none() {
-                inner.last_error = Some(format!("openconnect beklenmedik şekilde sonlandı ({exited})"));
+                inner.last_error = Some(format!("{} beklenmedik şekilde sonlandı ({exited})", inner.engine));
             }
-            push_log(&mut inner, format!("== openconnect sonlandı ({exited})"));
+            let engine = inner.engine;
+            push_log(&mut inner, format!("== {engine} sonlandı ({exited})"));
         }
         drop(inner);
         // openconnect script'in disconnect adımını çalıştıramadan ölmüş olabilir
@@ -309,14 +325,18 @@ fn send_ctrl_c(pid: u32) -> bool {
 
 /// Önce Ctrl-C (nazik), süre dolarsa TerminateProcess ve servis tarafında temizlik.
 pub fn stop(shared: &Shared, grace: Duration) {
-    let pid = {
+    let (pid, control) = {
         let mut inner = shared.lock().unwrap();
         let Some(pid) = inner.child_pid else { return };
         inner.state = State::Disconnecting;
         push_log(&mut inner, "== bağlantı kapatılıyor");
-        pid
+        (pid, inner.control.clone())
     };
-    let polite = send_ctrl_c(pid);
+    // OpenVPN: stdin'den "stop" (çekirdek sunucuya haber verip çıkar); openconnect: Ctrl-C
+    let polite = match control {
+        Some(c) => c.lock().map(|mut w| writeln!(w, "stop").and_then(|()| w.flush()).is_ok()).unwrap_or(false),
+        None => send_ctrl_c(pid),
+    };
     let deadline = Instant::now() + if polite { grace } else { Duration::ZERO };
     loop {
         {
@@ -332,8 +352,10 @@ pub fn stop(shared: &Shared, grace: Duration) {
                 inner.child_pid = None;
                 inner.state = State::Idle;
                 inner.connected_since = None;
-                inner.cookie = None;
-                push_log(&mut inner, "== openconnect zorla sonlandırıldı");
+                inner.secrets.clear();
+                inner.control = None;
+                let engine = inner.engine;
+                push_log(&mut inner, format!("== {engine} zorla sonlandırıldı"));
                 drop(inner);
                 wrapper::cleanup_after_exit();
                 return;

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use vpnhub_proto::pipe::{ConnectParams, Request, Response, PIPE_NAME, PROTO_VERSION};
+use vpnhub_proto::pipe::{ConnectParams, OpenVpnParams, Request, Response, PIPE_NAME, PROTO_VERSION};
 use vpnhub_proto::{LogLine, State, Status};
 
 const SERVICE_EXE: &str = "vpnhub-service.exe";
@@ -47,6 +47,27 @@ pub struct ConnectRequest<'a> {
     pub dns_domains: String,
     pub profile_id: &'a str,
     pub profile_name: &'a str,
+    /// OpenVPN: profil metni ve kimlik bilgileri (openconnect bağlantılarında boş)
+    #[serde(flatten)]
+    pub openvpn: Option<OpenVpnRequest<'a>>,
+}
+
+/// OpenVPN bağlantısının ek alanları. Cookie gibi sadece stdin'den/pipe'tan gider.
+#[derive(Serialize, Default)]
+pub struct OpenVpnRequest<'a> {
+    /// Sunucu adı (macOS VPN yapılandırmasında gösterilir)
+    pub server: &'a str,
+    pub config: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamic_cookie: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_password: Option<&'a str>,
 }
 
 fn split_list(s: &str) -> Vec<String> {
@@ -168,6 +189,14 @@ pub fn connect(req: &ConnectRequest) -> Result<TunnelStatus, String> {
         servercert: req.servercert.into(),
         routes: split_list(&req.routes),
         dns_domains: split_list(&req.dns_domains),
+        openvpn: req.openvpn.as_ref().map(|o| OpenVpnParams {
+            config: o.config.into(),
+            username: o.username.map(Into::into),
+            password: o.password.map(Into::into),
+            response: o.response.map(Into::into),
+            dynamic_cookie: o.dynamic_cookie.map(Into::into),
+            key_password: o.key_password.map(Into::into),
+        }),
     };
     match request(&Request::Connect(params))? {
         Response::Ok => {}

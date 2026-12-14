@@ -1,6 +1,7 @@
 //! VPN Hub Windows tünel servisi.
 //!
-//! LocalSystem olarak çalışır ve openconnect.exe'yi (wintun ile) yönetir. Kimlik doğrulama
+//! LocalSystem olarak çalışır ve openconnect.exe'yi ya da OpenVPN profilleri için
+//! vpnhub-ovpn.exe'yi (OpenVPN 3 çekirdeği; ikisi de wintun ile) yönetir. Kimlik doğrulama
 //! burada yapılmaz: uygulama kullanıcı yetkisinde `openconnect --authenticate` ile cookie alır,
 //! servis sadece o cookie ile tüneli kurar. Uygulamayla `\\.\pipe\vpnhub-tunnel` üzerinden
 //! satır başına bir JSON ile konuşur; sadece kurulum klasöründeki `vpnhub.exe` kabul edilir.
@@ -9,6 +10,8 @@
 
 #[cfg(windows)]
 mod acl;
+#[cfg(windows)]
+mod ovpn;
 #[cfg(windows)]
 mod paths;
 #[cfg(windows)]

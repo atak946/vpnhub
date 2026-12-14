@@ -122,11 +122,43 @@ pub mod pipe {
         pub routes: Vec<String>,
         #[serde(default)]
         pub dns_domains: Vec<String>,
+        /// OpenVPN bağlantısı (protocol "openvpn"); url/cookie/servercert o zaman boş
+        #[serde(default)]
+        pub openvpn: Option<OpenVpnParams>,
+    }
+
+    /// Sadece servisin vpnhub-ovpn.exe stdin'ine yazılır; loglanmaz
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct OpenVpnParams {
+        pub config: String,
+        #[serde(default)]
+        pub username: Option<String>,
+        #[serde(default)]
+        pub password: Option<String>,
+        #[serde(default)]
+        pub response: Option<String>,
+        #[serde(default)]
+        pub dynamic_cookie: Option<String>,
+        #[serde(default)]
+        pub key_password: Option<String>,
     }
 
     /// Servis tarafında girdi doğrulaması: değerler openconnect argümanına ve vpnc-script
     /// ortamına gider, sadece beklenen biçimler kabul edilir.
     pub fn validate_connect(p: &ConnectParams) -> Result<(), String> {
+        validate_common(p)?;
+        if p.protocol == crate::ovpn::PROTOCOL {
+            let o = p.openvpn.as_ref().ok_or("OpenVPN profili eksik")?;
+            crate::ovpn::validate(&o.config)?;
+            let fields = [&o.username, &o.password, &o.response, &o.dynamic_cookie, &o.key_password];
+            if fields.iter().filter_map(|f| f.as_deref()).any(|v| v.len() > MAX_COOKIE || v.contains('\0')) {
+                return Err("Geçersiz kimlik bilgisi".into());
+            }
+            return Ok(());
+        }
+        if p.openvpn.is_some() {
+            return Err("OpenVPN bilgisi sadece OpenVPN profillerinde olabilir".into());
+        }
         if !ALLOWED_PROTOCOLS.contains(&p.protocol.as_str()) {
             return Err(format!("Desteklenmeyen protokol: {}", p.protocol));
         }
@@ -146,6 +178,11 @@ pub mod pipe {
         if !cert_ok {
             return Err("Geçersiz sunucu sertifika parmak izi".into());
         }
+        Ok(())
+    }
+
+    /// Her iki bağlantı türünde: profil bilgisi, split tunnel ve DNS listeleri
+    fn validate_common(p: &ConnectParams) -> Result<(), String> {
         if p.profile_id.len() > MAX_FIELD || p.profile_name.len() > MAX_FIELD {
             return Err("Profil bilgisi çok uzun".into());
         }

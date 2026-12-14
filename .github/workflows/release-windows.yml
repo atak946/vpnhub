@@ -61,6 +61,8 @@ jobs:
             mingw-w64-ucrt-x86_64-libxml2
             mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-lz4
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-openssl
 
       - name: openconnect'i kaynaktan derle ve DLL'leri topla
         shell: msys2 {0}
@@ -90,6 +92,16 @@ jobs:
           cp vpnc-script-win.js "$dest/vpnc-script-win.js"
           PATH="$dest:$PATH" "$dest/openconnect.exe" --version | head -1
           ls -la "$dest"
+
+      # OpenVPN profilleri: OpenVPN 3 çekirdeği (ovpn/), wintun.dll ile aynı klasöre.
+      # Kaynaklar ovpn/scripts/deps.env'de sabit sürüm ve SHA256 ile.
+      - name: vpnhub-ovpn (OpenVPN 3 istemcisi)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -u "$GITHUB_WORKSPACE")"
+          "$root/ovpn/scripts/build-windows.sh" "$root/windows-deps/openconnect"
+          ls -la "$root/windows-deps/openconnect"
 
       - name: wintun (imza doğrulamalı)
         shell: pwsh

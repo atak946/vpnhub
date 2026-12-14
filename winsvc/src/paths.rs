@@ -20,6 +20,11 @@ pub fn openconnect_exe() -> Result<PathBuf, String> {
     Ok(openconnect_dir()?.join("openconnect.exe"))
 }
 
+/// OpenVPN 3 istemcisi (wintun.dll ile aynı klasörde; onu oradan yükler)
+pub fn ovpn_exe() -> Result<PathBuf, String> {
+    Ok(openconnect_dir()?.join("vpnhub-ovpn.exe"))
+}
+
 pub fn vpnc_script() -> Result<PathBuf, String> {
     Ok(openconnect_dir()?.join("vpnc-script-win.js"))
 }
