@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod ovpn;
+
 /// Split tunnel ve DNS listeleri için üst sınırlar
 pub const MAX_ROUTES: usize = 64;
 pub const MAX_DNS_DOMAINS: usize = 32;

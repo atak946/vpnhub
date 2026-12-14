@@ -3,6 +3,7 @@ mod health;
 // Eski macOS root helper'ının temizliği; Windows'ta karşılığı yok
 #[cfg_attr(not(target_os = "macos"), path = "legacy_stub.rs")]
 mod legacy;
+mod openvpn;
 mod profiles;
 mod settings;
 mod stats;
@@ -365,6 +366,13 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
     } else {
         None
     };
+    if profile.protocol == vpnhub_proto::ovpn::PROTOCOL {
+        let config = state.store.load_ovpn(id)?;
+        emit("connecting");
+        state.tunnel_was_up.store(false, Ordering::Relaxed);
+        state.tunnel_expected.store(true, Ordering::Relaxed);
+        return openvpn::connect(&config, &profile, openvpn::Secrets { password, totp_secret }, &ui);
+    }
     let creds = auth::Credentials { password, totp_secret };
     let res = auth::authenticate(&profile, creds, &ui)?;
 
@@ -391,6 +399,7 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
         dns_domains: profile.dns_domains.join(","),
         profile_id: &profile.id,
         profile_name: &profile.name,
+        openvpn: None,
     })
     .map(|_| ())
 }
@@ -421,7 +430,7 @@ fn to_status(app: &AppHandle, t: &TunnelStatus) -> Status {
         profile_id: t.profile_id.clone(),
         profile_name: t.profile_name.clone(),
         connected_since: t.connected_since,
-        last_error: t.last_error.clone(),
+        last_error: t.last_error.as_deref().map(openvpn::display_error),
         log_seq: st.log_seq.load(Ordering::Relaxed),
     }
 }
@@ -544,8 +553,30 @@ fn list_profiles(state: State<'_, AppState>) -> Vec<Profile> {
 }
 
 #[tauri::command]
-fn save_profile(app: AppHandle, state: State<'_, AppState>, profile: Profile, password: Option<String>) -> Result<Profile, String> {
+fn save_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut profile: Profile,
+    password: Option<String>,
+    ovpn_config: Option<String>,
+) -> Result<Profile, String> {
+    // OpenVPN: yeni seçilen .ovpn temizlenip kaydedilir; özet ve sunucu adı dosyadan gelir
+    let ovpn_text = match ovpn_config.filter(|_| profile.protocol == vpnhub_proto::ovpn::PROTOCOL) {
+        Some(text) => {
+            let clean = vpnhub_proto::ovpn::sanitize(&text)?;
+            profile.server = clean.summary.remote.clone();
+            profile.ovpn = Some(clean.summary);
+            Some(clean.text)
+        }
+        None => None,
+    };
+    if profile.protocol != vpnhub_proto::ovpn::PROTOCOL {
+        profile.ovpn = None;
+    }
     let mut saved = state.store.upsert(profile)?;
+    if let Some(text) = ovpn_text {
+        state.store.save_ovpn(&saved.id, &text)?;
+    }
     if let Some(pw) = password.filter(|p| !p.is_empty()) {
         profiles::set_password(&saved.id, &pw)?;
         state.store.set_has_password(&saved.id, true)?;
@@ -553,6 +584,20 @@ fn save_profile(app: AppHandle, state: State<'_, AppState>, profile: Profile, pa
     }
     rebuild_tray(&app);
     Ok(saved)
+}
+
+#[derive(Serialize)]
+struct OvpnInspection {
+    summary: vpnhub_proto::ovpn::Summary,
+    /// Profilden çıkarılacak satırlar (yerel betikler, log dosyaları ...)
+    removed: Vec<String>,
+}
+
+/// Seçilen .ovpn dosyasını kaydetmeden kontrol eder (profil düzenleyicide önizleme)
+#[tauri::command]
+fn inspect_ovpn(text: String) -> Result<OvpnInspection, String> {
+    let clean = vpnhub_proto::ovpn::sanitize(&text)?;
+    Ok(OvpnInspection { summary: clean.summary, removed: clean.removed })
 }
 
 #[tauri::command]
@@ -892,6 +937,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_profiles,
             save_profile,
+            inspect_ovpn,
             delete_profile,
             forget_password,
             reset_servercert,

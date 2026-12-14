@@ -430,6 +430,7 @@ echo "FINGERPRINT='pin-sha256:Zm9v'"
             routes: vec![],
             dns_domains: vec![],
             health_host: None,
+            ovpn: None,
         };
         let r = authenticate(&profile, Credentials { password: Some("s3cret".into()), totp_secret: None }, &ui).expect("auth ok");
         assert_eq!(r.cookie, "SVPNCOOKIE=abc");

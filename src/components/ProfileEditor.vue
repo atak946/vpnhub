@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
-import { api, emptyProfile, PROTOCOLS, protocolTile, type Profile } from "../api";
+import { api, emptyProfile, OPENVPN, PROTOCOLS, protocolTile, type OvpnInspection, type Profile } from "../api";
 import Icon from "./Icon.vue";
 import { text } from "../platform";
 
@@ -37,27 +37,66 @@ const PLACEHOLDERS: Record<string, string> = {
   anyconnect: "vpn.firma.com/grup",
 };
 
+// OpenVPN: sunucu adresi yerine .ovpn dosyası. Metin kaydedilene kadar sadece burada tutulur.
+const isOvpn = computed(() => form.protocol === OPENVPN);
+const ovpnText = ref<string | null>(null);
+const ovpnFile = ref("");
+const ovpnInfo = ref<OvpnInspection | null>(null);
+const ovpnInput = ref<HTMLInputElement | null>(null);
+const ovpnSummary = computed(() => ovpnInfo.value?.summary ?? form.ovpn);
+const needsCredentials = computed(() => !isOvpn.value || !!ovpnSummary.value?.auth_user_pass);
+
+async function pickOvpn(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  error.value = null;
+  try {
+    const text = await file.text();
+    ovpnInfo.value = await api.inspectOvpn(text);
+    ovpnText.value = text;
+    ovpnFile.value = file.name;
+    if (!form.name.trim()) form.name = file.name.replace(/\.(ovpn|conf)$/i, "");
+  } catch (err) {
+    ovpnInfo.value = null;
+    ovpnText.value = null;
+    ovpnFile.value = "";
+    error.value = String(err);
+  } finally {
+    input.value = "";
+  }
+}
+
 const tile = computed(() => protocolTile(form.protocol));
 const savedChoices = computed(() => Object.entries(form.choices ?? {}));
 const protocolChanged = computed(
-  () => !!props.profile && (props.profile.protocol !== form.protocol || props.profile.server !== form.server.trim()),
+  () =>
+    !isOvpn.value &&
+    !!props.profile &&
+    (props.profile.protocol !== form.protocol || props.profile.server !== form.server.trim()),
 );
 
 async function save() {
   error.value = null;
+  if (isOvpn.value && !ovpnSummary.value) {
+    error.value = "OpenVPN profil dosyası (.ovpn) seçin";
+    return;
+  }
   saving.value = true;
   try {
     const saved = await api.saveProfile(
       {
         ...form,
         name: form.name.trim(),
-        server: form.server.trim(),
+        server: isOvpn.value ? (ovpnSummary.value?.remote ?? "") : form.server.trim(),
+        ovpn: isOvpn.value ? (ovpnSummary.value ?? null) : null,
         username: form.username.trim(),
         routes: toList(routesText.value),
         dns_domains: toList(domainsText.value),
         health_host: healthHost.value.trim() || null,
       },
       password.value || null,
+      isOvpn.value ? ovpnText.value : null,
     );
     if (totpSecret.value.trim()) await api.setTotp(saved.id, totpSecret.value);
     emit("saved", saved);
@@ -127,7 +166,38 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </label>
         </div>
 
-        <label class="field">
+        <div v-if="isOvpn" class="field">
+          <span class="field__label">OpenVPN profili</span>
+          <div class="ovpn">
+            <div class="ovpn__info">
+              <template v-if="ovpnSummary">
+                <code class="ovpn__remote">{{ ovpnSummary.remote }}</code>
+                <span class="ovpn__meta">
+                  {{ ovpnFile || "Kayıtlı profil" }}
+                  <template v-if="ovpnSummary.auth_user_pass"> · kullanıcı adı/şifre</template>
+                  <template v-else> · sertifika ile</template>
+                  <template v-if="ovpnSummary.static_challenge"> · ek kod</template>
+                </span>
+              </template>
+              <span v-else class="ovpn__meta">Sağlayıcının verdiği tek dosyalık .ovpn profilini seç.</span>
+            </div>
+            <button type="button" class="btn" @click="ovpnInput?.click()">
+              {{ ovpnSummary ? "Değiştir" : "Dosya seç…" }}
+            </button>
+            <input ref="ovpnInput" type="file" accept=".ovpn,.conf" hidden @change="pickOvpn" />
+          </div>
+          <span v-if="ovpnInfo?.removed.length" class="field__hint field__hint--warn">
+            Bu bilgisayarda betik çalıştıran ya da dosya yazan satırlar çıkarıldı: {{ ovpnInfo.removed.join(", ") }}
+          </span>
+          <span v-if="ovpnSummary?.static_challenge" class="field__hint">
+            Bağlanırken "{{ ovpnSummary.static_challenge }}" sorulur; TOTP anahtarını kaydedersen kod otomatik girilir.
+          </span>
+          <span v-if="ovpnSummary?.key_password_required" class="field__hint">
+            Özel anahtar parolalı: her bağlantıda sorulur.
+          </span>
+        </div>
+
+        <label v-else class="field">
           <span class="field__label">Sunucu</span>
           <input
             v-model="form.server"
@@ -141,7 +211,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           Sunucu ya da tür değişince kayıtlı sertifika onayı ve seçimler sıfırlanır.
         </p>
 
-        <div class="editor__row">
+        <div v-if="needsCredentials" class="editor__row">
           <label class="field">
             <span class="field__label">Kullanıcı adı</span>
             <input v-model="form.username" class="input" autocomplete="off" spellcheck="false" />
@@ -249,6 +319,19 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .field__hint { font-size: 12px; color: var(--text-muted); }
+
+.ovpn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 0.5px var(--border-default);
+}
+.ovpn__info { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.ovpn__remote { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ovpn__meta { font-size: 12px; color: var(--text-muted); }
 .field__hint--warn { color: #9a6a00; }
 textarea.input { resize: vertical; min-height: 64px; line-height: 1.5; }
 

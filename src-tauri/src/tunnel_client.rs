@@ -50,6 +50,27 @@ pub struct ConnectRequest<'a> {
     pub dns_domains: String,
     pub profile_id: &'a str,
     pub profile_name: &'a str,
+    /// OpenVPN: profil metni ve kimlik bilgileri (openconnect bağlantılarında boş)
+    #[serde(flatten)]
+    pub openvpn: Option<OpenVpnRequest<'a>>,
+}
+
+/// OpenVPN bağlantısının ek alanları. Cookie gibi sadece stdin'den/pipe'tan gider.
+#[derive(Serialize, Default)]
+pub struct OpenVpnRequest<'a> {
+    /// Sunucu adı (macOS VPN yapılandırmasında gösterilir)
+    pub server: &'a str,
+    pub config: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamic_cookie: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_password: Option<&'a str>,
 }
 
 #[derive(Deserialize)]

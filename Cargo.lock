@@ -4559,6 +4559,7 @@ name = "vpnhub-proto"
 version = "0.1.6"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -18,7 +18,26 @@ export interface Profile {
   dns_domains: string[];
   /** Bağlıyken ping atılan iç adres */
   health_host: string | null;
+  /** OpenVPN profil özeti (profil metni ayrı dosyada) */
+  ovpn: OvpnSummary | null;
 }
+
+export interface OvpnSummary {
+  remote: string;
+  auth_user_pass: boolean;
+  static_challenge: string | null;
+  static_challenge_echo: boolean;
+  key_password_required: boolean;
+}
+
+export interface OvpnInspection {
+  summary: OvpnSummary;
+  /** Profilden çıkarılan satırlar (yerel betikler, log dosyaları …) */
+  removed: string[];
+}
+
+/** OpenVPN profilleri openconnect yerine OpenVPN 3 çekirdeğiyle bağlanır */
+export const OPENVPN = "openvpn";
 
 export const emptyProfile = (): Profile => ({
   id: "",
@@ -33,6 +52,7 @@ export const emptyProfile = (): Profile => ({
   routes: [],
   dns_domains: [],
   health_host: null,
+  ovpn: null,
 });
 
 export interface Health {
@@ -113,6 +133,7 @@ export const PROTOCOLS: { value: string; label: string }[] = [
   { value: "f5", label: "F5 BIG-IP" },
   { value: "nc", label: "Juniper Network Connect (eski)" },
   { value: "array", label: "Array Networks" },
+  { value: OPENVPN, label: "OpenVPN (.ovpn profili)" },
 ];
 
 /** Kart kutucuğu: kısa harf + marka rengi */
@@ -124,6 +145,7 @@ export const PROTOCOL_TILES: Record<string, { short: string; color: string }> = 
   anyconnect: { short: "AC", color: "#0b8fb3" },
   f5: { short: "F5", color: "#b4235a" },
   array: { short: "AR", color: "#5b4fc4" },
+  openvpn: { short: "OV", color: "#c2581a" },
 };
 export const protocolTile = (p: string) => PROTOCOL_TILES[p] ?? { short: p.slice(0, 2).toUpperCase(), color: "#4f5869" };
 
@@ -134,8 +156,9 @@ export const protocolLabel = (p: string) => PROTOCOLS.find((x) => x.value === p)
 
 export const api = {
   listProfiles: () => invoke<Profile[]>("list_profiles"),
-  saveProfile: (profile: Profile, password: string | null) =>
-    invoke<Profile>("save_profile", { profile, password }),
+  saveProfile: (profile: Profile, password: string | null, ovpnConfig: string | null = null) =>
+    invoke<Profile>("save_profile", { profile, password, ovpnConfig }),
+  inspectOvpn: (text: string) => invoke<OvpnInspection>("inspect_ovpn", { text }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
   forgetPassword: (id: string) => invoke<void>("forget_password", { id }),
   resetServercert: (id: string) => invoke<void>("reset_servercert", { id }),

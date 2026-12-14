@@ -40,16 +40,21 @@ pub struct Profile {
     /// Bağlıyken düzenli ping atılan iç adres (tünel gerçekten çalışıyor mu)
     #[serde(default)]
     pub health_host: Option<String>,
+    /// OpenVPN profili özeti (sadece gösterim; bağlanırken profil dosyasından yeniden okunur).
+    /// Profil metni ayrı dosyada durur: listeleme anahtarları arayüze taşımasın.
+    #[serde(default)]
+    pub ovpn: Option<vpnhub_proto::ovpn::Summary>,
 }
 
 pub struct Store {
     path: PathBuf,
+    ovpn_dir: PathBuf,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Self { path: dir.join("profiles.json") }
+        Self { path: dir.join("profiles.json"), ovpn_dir: dir.join("ovpn") }
     }
 
     pub fn load(&self) -> Vec<Profile> {
@@ -143,16 +148,58 @@ impl Store {
         list.retain(|p| p.id != id);
         let _ = delete_password(id);
         let _ = delete_totp(id);
+        let _ = std::fs::remove_file(self.ovpn_path(id)?);
         self.write(&list)
     }
+
+    /// Profil kimliği dosya adına gider: sadece new_id'nin ürettiği karakterler
+    fn ovpn_path(&self, id: &str) -> Result<PathBuf, String> {
+        let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !ok {
+            return Err("Geçersiz profil kimliği".into());
+        }
+        Ok(self.ovpn_dir.join(format!("{id}.ovpn")))
+    }
+
+    /// OpenVPN profil metni (temizlenmiş). Anahtar içerebilir: sadece kullanıcı okuyabilir.
+    pub fn save_ovpn(&self, id: &str, text: &str) -> Result<(), String> {
+        let path = self.ovpn_path(id)?;
+        std::fs::create_dir_all(&self.ovpn_dir).map_err(|e| format!("Profil klasörü oluşturulamadı: {e}"))?;
+        let tmp = path.with_extension("ovpn.tmp");
+        write_private(&tmp, text).map_err(|e| format!("OpenVPN profili yazılamadı: {e}"))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("OpenVPN profili yazılamadı: {e}"))
+    }
+
+    pub fn load_ovpn(&self, id: &str) -> Result<String, String> {
+        std::fs::read_to_string(self.ovpn_path(id)?)
+            .map_err(|e| format!("OpenVPN profili okunamadı ({e}); profili düzenleyip .ovpn dosyasını yeniden seçin"))
+    }
+}
+
+#[cfg(unix)]
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    f.write_all(text.as_bytes())
+}
+
+/// Windows: %APPDATA% kullanıcıya özel; varsayılan ACL yeterli
+#[cfg(not(unix))]
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
 }
 
 fn validate(p: &Profile) -> Result<(), String> {
     if p.name.trim().is_empty() {
         return Err("Profil adı boş olamaz".into());
     }
-    if !vpnhub_proto::ALLOWED_PROTOCOLS.contains(&p.protocol.as_str()) {
+    let is_ovpn = p.protocol == vpnhub_proto::ovpn::PROTOCOL;
+    if !is_ovpn && !vpnhub_proto::ALLOWED_PROTOCOLS.contains(&p.protocol.as_str()) {
         return Err(format!("Desteklenmeyen protokol: {}", p.protocol));
+    }
+    if is_ovpn && p.ovpn.is_none() {
+        return Err("OpenVPN profil dosyası (.ovpn) seçin".into());
     }
     let s = p.server.trim();
     if s.is_empty() || s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
