@@ -1,7 +1,6 @@
 //! Menü çubuğu / sistem tepsisi ikonu: kalkan şekli, çalışma anında çizilir.
 //! Bağlı: dolu kalkan, bağlanıyor: yarı dolu, bağlı değil: sadece çerçeve.
-//! macOS: tek renkli template image (açık/koyu menü çubuğuna göre rengi sistem ayarlar).
-//! Windows: görev çubuğu açık da koyu da olabilir; durum rengiyle çizilir.
+//! Durum ayrıca renkle gösterilir; macOS'ta da renkli olduğu için template image kullanılmaz.
 
 use tauri::image::Image;
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -59,13 +58,12 @@ fn coverage(px: u32, py: u32, glyph: TrayGlyph) -> f32 {
     hits as f32 / (SUPERSAMPLE * SUPERSAMPLE) as f32
 }
 
-/// Durum renkleri (Windows): Air temasındaki yeşil / sarı / gri
-#[cfg(not(target_os = "macos"))]
+/// Bağlı yeşil, bağlanıyor sarı, bağlı değil kırmızı; açık ve koyu çubukta okunur tonlar
 fn color_of(glyph: TrayGlyph) -> [u8; 3] {
     match glyph {
-        TrayGlyph::On => [0x12, 0xb7, 0x6a],
-        TrayGlyph::Busy => [0xe5, 0xa0, 0x00],
-        TrayGlyph::Off => [0x8a, 0x93, 0xa3],
+        TrayGlyph::On => [0x30, 0xc7, 0x5e],
+        TrayGlyph::Busy => [0xff, 0xa5, 0x0a],
+        TrayGlyph::Off => [0xff, 0x45, 0x3a],
     }
 }
 
@@ -80,22 +78,10 @@ fn render_rgb(glyph: TrayGlyph, rgb: [u8; 3]) -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-#[cfg(target_os = "macos")]
-pub fn with_initial<R: Runtime>(builder: TrayIconBuilder<R>, glyph: TrayGlyph) -> TrayIconBuilder<R> {
-    builder.icon_templated(render_rgb(glyph, [0, 0, 0]))
-}
-
-#[cfg(not(target_os = "macos"))]
 pub fn with_initial<R: Runtime>(builder: TrayIconBuilder<R>, glyph: TrayGlyph) -> TrayIconBuilder<R> {
     builder.icon(render_rgb(glyph, color_of(glyph)))
 }
 
-#[cfg(target_os = "macos")]
-pub fn apply<R: Runtime>(tray: &TrayIcon<R>, glyph: TrayGlyph) -> tauri::Result<()> {
-    tray.set_icon_templated(Some(render_rgb(glyph, [0, 0, 0])))
-}
-
-#[cfg(not(target_os = "macos"))]
 pub fn apply<R: Runtime>(tray: &TrayIcon<R>, glyph: TrayGlyph) -> tauri::Result<()> {
     tray.set_icon(Some(render_rgb(glyph, color_of(glyph))))
 }
