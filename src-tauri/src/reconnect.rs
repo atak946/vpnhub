@@ -14,7 +14,7 @@ use crate::{auth, AppState, AuthState};
 /// Sunucuya erişilebildiği halde bağlanılamazsa en fazla bu kadar denenir: yanlış şifreyle
 /// tekrar tekrar denemek hesabı kilitleyebilir
 const MAX_ATTEMPTS: u32 = 2;
-const REACH_INTERVAL: Duration = Duration::from_secs(5);
+const REACH_INTERVAL: Duration = Duration::from_secs(2);
 const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_POLL: Duration = Duration::from_millis(250);
 const HTTPS_PORT: u16 = 443;

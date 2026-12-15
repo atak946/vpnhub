@@ -1,5 +1,6 @@
 import Foundation
 import NetworkExtension
+import SystemConfiguration
 import os.log
 
 /// openconnect'i sandbox'lı ağ uzantısında çalıştırır (süreç macOS tarafından root olarak,
@@ -16,9 +17,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var readSource: DispatchSourceRead?
     private var cancelled = false
     private let ioQueue = DispatchQueue(label: "com.vpnhub.tunnel.io")
-    private var pathObserver: NSKeyValueObservation?
-    private var lastPath: NWPath?
-    private var pathGeneration = 0
+    private var networkMonitor: NetworkMonitor?
+    private let networkGate = NetworkGate()
+    private var networkAvailable = true
+    private var networkGeneration = 0
+    private var retryingSince: Date?
     private var awaitingReconnect = false
     /// OpenVPN profili: openconnect yerine OpenVPN 3 çekirdeği (OpenVPNTunnel.swift)
     private var openvpn: OpenVPNTunnel?
@@ -27,8 +30,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let socketBufferBytes: Int32 = 4 * 1024 * 1024
     private static let maxPacket = 65536
     static let errorDomain = "com.vpnhub.tunnel"
-    /// Ağ yolu kısa sürede birkaç kez değişebilir (Wi-Fi geçişi): son değişiklikten sonra beklenir
-    private static let pathSettleDelay: DispatchTimeInterval = .seconds(2)
+    /// Ağ kısa sürede birkaç kez değişebilir (Wi-Fi geçişi): son değişiklikten sonra beklenir
+    private static let networkSettleDelay: DispatchTimeInterval = .milliseconds(300)
+
+    /// openconnect denemeler arasını giderek uzatır; internet dönünce beklememek için uyurken dürtülür
+    private static let retryDelay: DispatchTimeInterval = .seconds(2)
+    /// Bu süre dolunca dürtme biter, openconnect tüneli kapatır ve uygulama baştan bağlanır
+    private static let retryLimit: TimeInterval = 10 * 60
 
     enum TunnelError: Int {
         case missingOption = 1
@@ -99,7 +107,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 record("== tünel kuruldu")
                 completionHandler(nil)
-                observePath()
+                observeNetwork()
                 Thread.detachNewThread { [self] in runMainLoop(s) }
             }
         }
@@ -108,7 +116,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         record("== tünel kapatılıyor (sebep \(reason.rawValue))")
         cancelled = true
-        stopObservingPath()
+        stopObservingNetwork()
         if let tunnel = openvpn {
             openvpn = nil
             return tunnel.stop(completionHandler: completionHandler)
@@ -139,7 +147,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let rc = ocg_run(s)
         record("== openconnect ana döngüsü bitti (\(rc))")
         ioQueue.async { [self] in
-            stopObservingPath()
+            stopObservingNetwork()
             teardown()
             logs.setSecret(nil)
             guard !cancelled else { return }
@@ -174,52 +182,65 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // MARK: - Ağ değişikliği
 
     /// Ağ değişince (Wi-Fi değişimi, uykudan uyanma, kablo) openconnect'in soketi eski
-    /// arayüzde ölü kalır ve DPD fark edene kadar tünel "bağlı" görünür ama trafik geçmez.
-    /// Yol değişince bağlantı hemen yeni yoldan kurulur; bu sürede durum "reasserting" olur.
-    func observePath() {
+    /// arayüzde ölü kalır. Ağ gidince durum hemen "reasserting" olur ve çekirdek bekletilir;
+    /// ağ gelince ya da değişince bağlantı hemen yeni ağdan kurulur.
+    func observeNetwork() {
         ioQueue.async { [self] in
-            lastPath = defaultPath
+            guard !cancelled else { return }
             awaitingReconnect = false
-            pathObserver = observe(\.defaultPath, options: [.new]) { [weak self] provider, _ in
-                guard let self else { return }
-                let path = provider.defaultPath
-                self.ioQueue.async { self.pathChanged(path) }
-            }
+            retryingSince = nil
+            networkAvailable = true
+            let monitor = NetworkMonitor(queue: ioQueue) { [weak self] in self?.networkChanged($0) }
+            if !monitor.start() { record("hata: ağ değişiklikleri izlenemiyor (\(SCError()))") }
+            networkMonitor = monitor
         }
     }
 
-    func stopObservingPath() {
-        pathObserver?.invalidate()
-        pathObserver = nil
+    func stopObservingNetwork() {
+        networkGate.set(open: true)
+        ioQueue.async { [self] in
+            networkMonitor?.stop()
+            networkMonitor = nil
+        }
     }
 
-    private func pathChanged(_ path: NWPath?) {
+    private func networkChanged(_ signature: NetworkMonitor.Signature) {
         guard session != nil || openvpn != nil, !cancelled else { return }
-        guard let path, path.status == .satisfied else {
-            if !reasserting { record("== ağ bağlantısı yok, bekleniyor") }
-            reasserting = true
+        networkGeneration += 1
+        reasserting = true
+        guard !signature.isEmpty else {
+            record("== ağ bağlantısı yok, bekleniyor")
+            networkAvailable = false
+            networkGate.set(open: false)
+            // Ölü soketler kapanır; openconnect ağ gelene kadar networkGate'te bekler
+            if let s = session { ocg_reconnect(s) }
+            openvpn?.pause()
             return
         }
-        if let last = lastPath, last.status == .satisfied, path.isEqual(to: last), !reasserting { return }
-        lastPath = path
-        reasserting = true
-        pathGeneration += 1
-        let generation = pathGeneration
-        ioQueue.asyncAfter(deadline: .now() + Self.pathSettleDelay) { [self] in
-            guard generation == pathGeneration, !cancelled else { return }
-            if let s = session {
-                record("== ağ değişti, yeniden bağlanılıyor")
+        let generation = networkGeneration
+        ioQueue.asyncAfter(deadline: .now() + Self.networkSettleDelay) { [self] in
+            guard generation == networkGeneration, !cancelled else { return }
+            let wasOffline = !networkAvailable
+            networkAvailable = true
+            record(wasOffline ? "== ağ geldi, yeniden bağlanılıyor" : "== ağ değişti, yeniden bağlanılıyor")
+            if wasOffline {
+                networkGate.set(open: true)
+                openvpn?.resume()
+            } else if let s = session {
                 ocg_reconnect(s)
-            } else if let tunnel = openvpn {
-                record("== ağ değişti, yeniden bağlanılıyor")
-                awaitingReconnect = true
-                tunnel.reconnect()
+            } else {
+                openvpn?.reconnect()
             }
         }
     }
 
     func didReconnect() {
         ioQueue.async { [self] in finishReconnect() }
+    }
+
+    /// openconnect ana döngü thread'inde: ağ yoksa gelene kadar bekletir
+    fileprivate func waitForNetwork() {
+        networkGate.waitUntilOpen()
     }
 
     /// Eski bağlantı kapandı. Ondan kalan paketler burada boşaltılır: "yeniden bağlandı" kanıtı
@@ -240,16 +261,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func connectionLost() {
         ioQueue.async { [self] in
-            // pathObserver: tünel kurulu ve kapatılmıyor
-            guard pathObserver != nil, !cancelled, !reasserting else { return }
+            // networkMonitor: tünel kurulu ve kapatılmıyor
+            guard networkMonitor != nil, !cancelled, !reasserting else { return }
             record("== bağlantı koptu, yeniden bağlanılıyor")
             reasserting = true
         }
     }
 
+    /// Deneme başarısız oldu ve openconnect uykuya geçti: kısa süre sonra yeniden dene
+    private func retrySoon() {
+        ioQueue.async { [self] in
+            let since = retryingSince ?? Date()
+            retryingSince = since
+            let generation = networkGeneration
+            ioQueue.asyncAfter(deadline: .now() + Self.retryDelay) { [self] in
+                guard let s = session, networkMonitor != nil, !cancelled, reasserting, networkAvailable,
+                      generation == networkGeneration, Date().timeIntervalSince(since) < Self.retryLimit else { return }
+                ocg_reconnect(s)
+            }
+        }
+    }
+
     private func finishReconnect() {
-        guard !cancelled else { return }
+        guard !cancelled, networkAvailable else { return }
         awaitingReconnect = false
+        retryingSince = nil
         record("== yeniden bağlandı")
         reasserting = false
     }
@@ -416,6 +452,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let safe = logs.add(line)
         os_log("%{public}@", log: osLog, type: level == 0 ? .error : .default, safe)
         if Self.looksLikeReconnecting(line) { connectionLost() }
+        // ssl_reconnect: "sleep 5s, remaining timeout 120s"
+        if line.hasPrefix("sleep ") { retrySoon() }
     }
 }
 
@@ -428,7 +466,9 @@ private let reconnectedCallback: ocg_reconnected_fn = { ctx in
 /// ocglue duraklama callback'i (C ABI, openconnect ana döngü thread'inden)
 private let pausedCallback: ocg_paused_fn = { ctx in
     guard let ctx else { return }
-    Unmanaged<PacketTunnelProvider>.fromOpaque(ctx).takeUnretainedValue().didPause()
+    let provider = Unmanaged<PacketTunnelProvider>.fromOpaque(ctx).takeUnretainedValue()
+    provider.didPause()
+    provider.waitForNetwork()
 }
 
 /// ocglue log callback'i (C ABI)

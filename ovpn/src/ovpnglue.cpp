@@ -446,6 +446,18 @@ extern "C" void ovg_reconnect(ovg_session *s)
         s->client->reconnect(0);
 }
 
+extern "C" void ovg_pause(ovg_session *s)
+{
+    if (s != nullptr)
+        s->client->pause("network unavailable");
+}
+
+extern "C" void ovg_resume(ovg_session *s)
+{
+    if (s != nullptr)
+        s->client->resume();
+}
+
 extern "C" void ovg_free(ovg_session *s)
 {
     delete s;

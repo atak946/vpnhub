@@ -27,17 +27,20 @@ struct ocg_session {
 
 /* Bu süre içinde yeniden bağlanılamazsa tünel kapanır ve uygulama baştan bağlanır */
 #define RECONNECT_TIMEOUT_SECS 120
-#define RECONNECT_INTERVAL_SECS 10
+/* PacketTunnelProvider.retryDelay bundan kısa olmalı: yeniden deneme openconnect uyurken gelir */
+#define RECONNECT_INTERVAL_SECS 5
 #define DTLS_ATTEMPT_PERIOD_SECS 60
 /* TLS soketinin ölü sayılma süreleri. openconnect nc/pulse'ta TLS kanalı için DPD yapmaz ve
  * connect() için zaman aşımı koymaz: ağ sessizce giderse tünel süresiz "bağlı" kalır. Soket
  * ölünce openconnect okuma hatası alır ve yeniden bağlanır.
- * Boştayken 15 + 3 * 5 sn, cevapsız veri varken 30 sn. */
-#define TCP_CONNECT_TIMEOUT_SECS 15
-#define TCP_IDLE_SECS 15
-#define TCP_PROBE_INTERVAL_SECS 5
-#define TCP_PROBE_COUNT 3
-#define TCP_UNACKED_TIMEOUT_SECS 30
+ * Ağ değişiklikleri buraya kalmaz (NetworkMonitor); bu, Wi-Fi ayaktayken internetin kesilmesi
+ * için (telefon paylaşımı, modem): macOS bunu bildirmez. Boştayken 5 + 5 * 1 sn, cevapsız veri
+ * varken 10 sn. */
+#define TCP_CONNECT_TIMEOUT_SECS 6
+#define TCP_IDLE_SECS 5
+#define TCP_PROBE_INTERVAL_SECS 1
+#define TCP_PROBE_COUNT 5
+#define TCP_UNACKED_TIMEOUT_SECS 10
 #define LOG_LINE_MAX 1024
 
 static void progress_cb(void *priv, int level, const char *fmt, ...) {

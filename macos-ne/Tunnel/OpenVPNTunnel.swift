@@ -72,6 +72,15 @@ final class OpenVPNTunnel {
         if let s = session { ovg_reconnect(s) }
     }
 
+    /// Ağ yok: bağlantı zaman aşımı saymadan bekler
+    func pause() {
+        if let s = session { ovg_pause(s) }
+    }
+
+    func resume() {
+        if let s = session { ovg_resume(s) }
+    }
+
     private struct Credentials {
         let username: String?
         let password: String?
@@ -131,7 +140,7 @@ final class OpenVPNTunnel {
             return finishStart(error: startFailureMessage(detail))
         }
         guard !stopped else { return }
-        provider.stopObservingPath()
+        provider.stopObservingNetwork()
         let reason = authFailure ?? (detail.isEmpty ? "Sunucu bağlantıyı sonlandırdı." : detail)
         provider.cancelTunnelWithError(PacketTunnelProvider.TunnelError.mainLoopEnded.error("OpenVPN bağlantısı kapandı: \(reason)"))
     }
@@ -175,7 +184,7 @@ final class OpenVPNTunnel {
             provider.record("== tünel kuruldu")
             if first {
                 finishStart(error: nil)
-                provider.observePath()
+                provider.observeNetwork()
             } else {
                 provider.didReconnect()
             }

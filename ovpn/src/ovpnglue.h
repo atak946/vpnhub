@@ -52,6 +52,11 @@ void ovg_stop(ovg_session *s);
 /// Safe from any thread: drops the transport and reconnects now (network change).
 void ovg_reconnect(ovg_session *s);
 
+/// Safe from any thread: closes the transport and waits without timing out (network gone).
+void ovg_pause(ovg_session *s);
+/// Safe from any thread: reconnects after ovg_pause.
+void ovg_resume(ovg_session *s);
+
 /// After ovg_run returned.
 void ovg_free(ovg_session *s);
 
