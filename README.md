@@ -141,12 +141,13 @@ ağ uzantısı yetkisi profil ister.
 ```sh
 npm install
 
-# Ağ uzantısı + kontrol aracı: derler, /Applications/VPNHubNE.app'e kurar ve etkinleştirir
-# (DEVELOPMENT_TEAM: macos-ne/project.yml; açık tünel düşer)
-macos-ne/scripts/dev-install.sh
-
-# Arayüz (geliştirme modunda uzantıyı /Applications/VPNHubNE.app üzerinden kullanır)
+# Arayüz. VPN Hub kuruluysa onun ağ uzantısını kullanır, sistemdeki uzantıyı ve izinleri değiştirmez
 npm run dev
+
+# Sadece uzantı geliştirirken ya da VPN Hub kurulu değilken: uzantı + kontrol aracını derler,
+# /Applications/VPNHubNE.app'e kurar ve etkinleştirir (DEVELOPMENT_TEAM: macos-ne/project.yml; açık
+# tünel düşer). Kurulu VPN Hub'ın uzantısını ezer; bu yüzden o varken --force ister
+macos-ne/scripts/dev-install.sh
 ```
 
 Kontrol aracının yolu `VPNHUB_TUNNELCTL` ortam değişkeniyle değiştirilebilir.

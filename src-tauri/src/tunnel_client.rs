@@ -18,6 +18,10 @@ const ENV_OVERRIDE: &str = "VPNHUB_TUNNELCTL";
 /// (Contents/Helpers/VPNHubNE.app). Ağ uzantısı yetkileri profil ister; macOS profili
 /// sadece kendi paketi olan binary'lere uygular, ayrı bir binary'yi öldürür.
 const BUNDLED_REL: &str = "../Helpers/VPNHubNE.app/Contents/MacOS/VPNHubNE";
+/// Kurulu uygulamanın kontrol aracı. `tauri dev` bunu kullanır: ayrı imzalı geliştirme aracı aynı
+/// uzantı kimliğini taşır, ikisi sırayla kullanılınca birbirinin uzantısını ve izinlerini ezer.
+const INSTALLED_PATH: &str = "/Applications/VPN Hub.app/Contents/Helpers/VPNHubNE.app/Contents/MacOS/VPNHubNE";
+/// Uygulama kurulu değilse: macos-ne/scripts/dev-install.sh ile kurulan geliştirme aracı
 const DEV_PATH: &str = "/Applications/VPNHubNE.app/Contents/MacOS/VPNHubNE";
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -95,13 +99,13 @@ struct ErrorField {
     error: Option<String>,
 }
 
-/// Kontrol aracının yolu: env > paket içi > geliştirme kurulumu
 /// Uygulama paketinin içindeki kontrol aracı (varsa)
 pub fn bundled_path() -> Option<PathBuf> {
     let p = std::env::current_exe().ok()?.parent()?.join(BUNDLED_REL);
     p.is_file().then_some(p)
 }
 
+/// Kontrol aracının yolu: env > paket içi > kurulu uygulama > geliştirme kurulumu
 pub fn ctl_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(ENV_OVERRIDE).map(PathBuf::from) {
         return p.is_file().then_some(p);
@@ -109,8 +113,7 @@ pub fn ctl_path() -> Option<PathBuf> {
     if let Some(bundled) = bundled_path() {
         return Some(bundled);
     }
-    let dev = PathBuf::from(DEV_PATH);
-    dev.is_file().then_some(dev)
+    [INSTALLED_PATH, DEV_PATH].into_iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
 fn missing() -> String {
@@ -187,6 +190,10 @@ pub fn ext_status() -> Result<String, String> {
 /// Uygulama güncellendiyse çalışan eski uzantıyı paketle gelenle değiştirir. Açık tüneli
 /// düşürür; tünel kapalıyken çağrılmalı. Dönüş: değiştirildi mi.
 pub fn refresh_outdated() -> Result<bool, String> {
+    // Geliştirme çalıştırması sistemdeki uzantıyı değiştirmez
+    if bundled_path().is_none() {
+        return Ok(false);
+    }
     let line = run(&["ext-status"], None, STATUS_TIMEOUT)?;
     if !parse::<ExtensionReply>(&line)?.outdated {
         return Ok(false);
