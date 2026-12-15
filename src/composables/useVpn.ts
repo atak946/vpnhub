@@ -80,7 +80,7 @@ async function reloadProfiles() {
   profiles.value = await api.listProfiles();
 }
 
-const flow = useConnectFlow({ profiles, reloadProfiles });
+const flow = useConnectFlow({ status, profiles, reloadProfiles });
 
 async function connect(p: Profile) {
   flow.open(p.id);

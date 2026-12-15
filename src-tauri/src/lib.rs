@@ -416,6 +416,8 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
         let config = state.store.load_ovpn(id)?;
         emit("connecting");
         state.tunnel_was_up.store(false, Ordering::Relaxed);
+        // Yeni tünelin log sırası sıfırdan başlar
+        state.log_seq.store(0, Ordering::Relaxed);
         state.tunnel_expected.store(true, Ordering::Relaxed);
         return openvpn::connect(&config, &profile, openvpn::Secrets { password, totp_secret }, &ui);
     }
@@ -435,6 +437,8 @@ fn connect_inner(app: &AppHandle, id: &str) -> Result<(), String> {
     // Uzantı sunucuyu sadece bu parmak iziyle kabul eder (CA deposuna güvenmez)
     let servercert = res.fingerprint.clone().or_else(|| profile.servercert.clone()).ok_or("Sunucu sertifika parmak izi yok")?;
     state.tunnel_was_up.store(false, Ordering::Relaxed);
+    // Yeni tünelin log sırası sıfırdan başlar
+    state.log_seq.store(0, Ordering::Relaxed);
     state.tunnel_expected.store(true, Ordering::Relaxed);
     tunnel_client::connect(&tunnel_client::ConnectRequest {
         url: &url,

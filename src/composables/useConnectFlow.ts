@@ -69,11 +69,12 @@ export function explainError(msg: string): string {
 }
 
 interface Deps {
+  status: Ref<Status | null>;
   profiles: Ref<Profile[]>;
   reloadProfiles: () => Promise<void>;
 }
 
-export function useConnectFlow({ profiles, reloadProfiles }: Deps) {
+export function useConnectFlow({ status, profiles, reloadProfiles }: Deps) {
   const session = ref<FlowSession | null>(null);
   let closeTimer: number | undefined;
 
@@ -161,6 +162,8 @@ export function useConnectFlow({ profiles, reloadProfiles }: Deps) {
       advance("tunnel");
     } else if (a.phase === "done") {
       update({ accepted: true });
+      // "connected" olayı bu cevaptan önce gelmiş olabilir; bir daha gelmez ve akış asılı kalırdı
+      if (status.value?.state === "connected") onStatus(status.value);
     } else if (a.phase === "failed") {
       if (a.message === CANCELLED) close();
       else fail(a.message ?? "Bilinmeyen hata");
