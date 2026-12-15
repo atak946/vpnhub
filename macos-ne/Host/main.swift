@@ -276,6 +276,38 @@ func logs(since: UInt64) -> Never {
 }
 
 var watchObserver: NSObjectProtocol?
+/// Sadece en son olayın durumu yazılır: okuma asenkron, eskisi yenisinden sonra bitebilir
+var watchGeneration = 0
+/// Henüz VPN yapılandırması yoksa (ilk bağlantıdan önce) tekrar bakma aralığı
+let watchRetryInterval: TimeInterval = 2
+
+func emitLatest(_ m: NETunnelProviderManager) {
+    watchGeneration += 1
+    let generation = watchGeneration
+    // Yapılandırma (profile_id/name) connect sırasında değişebilir: her olayda yeniden yükle
+    loadManager { fresh in
+        tunnelStatus(fresh ?? m) { obj in
+            if generation == watchGeneration { emit(obj) }
+        }
+    }
+}
+
+func observeStatus(isFirst: Bool) {
+    loadManager { m in
+        guard let m else {
+            if isFirst { tunnelStatus(nil) { emit($0) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + watchRetryInterval) { observeStatus(isFirst: false) }
+            return
+        }
+        // queue: nil şart. Sistem bildirimi ana kuyrukta yayınlar; queue: .main verilirse
+        // dispatchMain() altında yayınlayan kuyruk kendini bekler ve ilk olayda kalıcı kilitlenir.
+        watchObserver = NotificationCenter.default.addObserver(
+            forName: .NEVPNStatusDidChange, object: m.connection, queue: nil) { _ in
+            DispatchQueue.main.async { emitLatest(m) }
+        }
+        emitLatest(m)
+    }
+}
 
 func watch() -> Never {
     // stdin kapanınca (uygulama çıkınca) bitir
@@ -283,15 +315,7 @@ func watch() -> Never {
         _ = FileHandle.standardInput.readDataToEndOfFile()
         exit(0)
     }
-    loadManager { m in
-        tunnelStatus(m) { emit($0) }
-        guard let m else { return }
-        // Yapılandırma (profile_id/name) connect sırasında değişebilir: her olayda yeniden yükle
-        watchObserver = NotificationCenter.default.addObserver(
-            forName: .NEVPNStatusDidChange, object: m.connection, queue: .main) { _ in
-            loadManager { fresh in tunnelStatus(fresh ?? m) { emit($0) } }
-        }
-    }
+    observeStatus(isFirst: true)
     dispatchMain()
 }
 
