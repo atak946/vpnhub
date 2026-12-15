@@ -117,6 +117,16 @@ fn looks_connected(line: &str) -> bool {
     l.contains("configured as") || (l.contains("connected") && l.contains(" as ") && l.contains("using"))
 }
 
+/// Kurulu tünel koptu, openconnect yeniden bağlanmayı deniyor
+fn looks_reconnecting(line: &str) -> bool {
+    ["Read error on SSL session", "SSL negotiation with", "Failed to reconnect to"].iter().any(|p| line.starts_with(p))
+}
+
+/// Yeniden bağlanmada "Configured as" tekrar yazılmaz; TLS'in kurulması kanıt sayılır
+fn looks_reconnected(line: &str) -> bool {
+    line.starts_with("Connected to HTTPS on")
+}
+
 pub(crate) fn looks_error(line: &str) -> bool {
     let l = line.to_lowercase();
     l.contains("fail") || l.contains("error") || l.contains("denied") || l.contains("refused")
@@ -252,6 +262,14 @@ pub fn connect(shared: &Shared, p: ConnectParams) -> Result<(), String> {
                 if inner.state == State::Connecting && looks_connected(&line) {
                     inner.state = State::Connected;
                     inner.connected_since = Some(now());
+                } else if inner.connected_since.is_some() {
+                    if inner.state == State::Connected && looks_reconnecting(&line) {
+                        inner.state = State::Connecting;
+                        push_log(&mut inner, "== bağlantı koptu, yeniden bağlanılıyor");
+                    } else if inner.state == State::Connecting && looks_reconnected(&line) {
+                        inner.state = State::Connected;
+                        inner.last_error = None;
+                    }
                 }
                 if looks_error(&line) {
                     let masked = mask(&line, &inner.secrets);

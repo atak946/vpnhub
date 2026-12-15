@@ -4,7 +4,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 struct ocg_session {
@@ -15,6 +18,7 @@ struct ocg_session {
     int no_dtls;
     ocg_log_fn log;
     ocg_reconnected_fn reconnected;
+    ocg_paused_fn paused;
     void *ctx;
     char *servercert;
     int cmd_fd;
@@ -25,6 +29,15 @@ struct ocg_session {
 #define RECONNECT_TIMEOUT_SECS 120
 #define RECONNECT_INTERVAL_SECS 10
 #define DTLS_ATTEMPT_PERIOD_SECS 60
+/* TLS soketinin ölü sayılma süreleri. openconnect nc/pulse'ta TLS kanalı için DPD yapmaz ve
+ * connect() için zaman aşımı koymaz: ağ sessizce giderse tünel süresiz "bağlı" kalır. Soket
+ * ölünce openconnect okuma hatası alır ve yeniden bağlanır.
+ * Boştayken 15 + 3 * 5 sn, cevapsız veri varken 30 sn. */
+#define TCP_CONNECT_TIMEOUT_SECS 15
+#define TCP_IDLE_SECS 15
+#define TCP_PROBE_INTERVAL_SECS 5
+#define TCP_PROBE_COUNT 3
+#define TCP_UNACKED_TIMEOUT_SECS 30
 #define LOG_LINE_MAX 1024
 
 static void progress_cb(void *priv, int level, const char *fmt, ...) {
@@ -50,6 +63,28 @@ static int validate_cb(void *priv, const char *reason) {
 static void reconnected_cb(void *priv) {
     struct ocg_session *s = priv;
     if (s->reconnected) s->reconnected(s->ctx);
+}
+
+static void set_tcp_option(struct ocg_session *s, int fd, int opt, int value, const char *name) {
+    if (setsockopt(fd, IPPROTO_TCP, opt, &value, sizeof value) == 0 || !s->log) return;
+    char line[LOG_LINE_MAX];
+    snprintf(line, sizeof line, "%s could not be set on the TLS socket", name);
+    s->log(s->ctx, PRG_INFO, line);
+}
+
+/// openconnect her sunucu soketini (TLS ve DTLS/ESP) bağlamadan hemen önce çağırır
+static void protect_socket_cb(void *priv, int fd) {
+    struct ocg_session *s = priv;
+    int type = 0;
+    socklen_t len = sizeof type;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) || type != SOCK_STREAM) return;
+    int on = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+    set_tcp_option(s, fd, TCP_CONNECTIONTIMEOUT, TCP_CONNECT_TIMEOUT_SECS, "TCP_CONNECTIONTIMEOUT");
+    set_tcp_option(s, fd, TCP_KEEPALIVE, TCP_IDLE_SECS, "TCP_KEEPALIVE");
+    set_tcp_option(s, fd, TCP_KEEPINTVL, TCP_PROBE_INTERVAL_SECS, "TCP_KEEPINTVL");
+    set_tcp_option(s, fd, TCP_KEEPCNT, TCP_PROBE_COUNT, "TCP_KEEPCNT");
+    set_tcp_option(s, fd, TCP_RXT_CONNDROPTIME, TCP_UNACKED_TIMEOUT_SECS, "TCP_RXT_CONNDROPTIME");
 }
 
 /// Cookie verildiği için form beklenmez; gelirse reddet
@@ -87,6 +122,7 @@ ocg_session *ocg_connect(const char *protocol, const char *url, const char *cook
     // Sistem CA deposuna güvenme: tek güven kaynağı parmak izi (validate_cb)
     openconnect_set_system_trust(s->vpn, 0);
     openconnect_set_reconnected_handler(s->vpn, reconnected_cb);
+    openconnect_set_protect_socket_handler(s->vpn, protect_socket_cb);
     s->cmd_fd = openconnect_setup_cmd_pipe(s->vpn);
     if (openconnect_set_protocol(s->vpn, protocol) ||
         openconnect_parse_url(s->vpn, url) ||
@@ -138,9 +174,9 @@ int ocg_attach_tun(ocg_session *s, int fd) {
 int ocg_run(ocg_session *s) {
     int rc;
     // Ana döngü sadece pause'da (ocg_reconnect) 0 döner; tekrar girmek bağlantıyı yeniden kurar
-    do {
-        rc = openconnect_mainloop(s->vpn, RECONNECT_TIMEOUT_SECS, RECONNECT_INTERVAL_SECS);
-    } while (rc == 0);
+    while ((rc = openconnect_mainloop(s->vpn, RECONNECT_TIMEOUT_SECS, RECONNECT_INTERVAL_SECS)) == 0) {
+        if (s->paused) s->paused(s->ctx);
+    }
     return rc;
 }
 
@@ -154,6 +190,10 @@ void ocg_reconnect(ocg_session *s) { send_cmd(s, OC_CMD_PAUSE); }
 
 void ocg_set_reconnected_handler(ocg_session *s, ocg_reconnected_fn fn) {
     if (s) s->reconnected = fn;
+}
+
+void ocg_set_paused_handler(ocg_session *s, ocg_paused_fn fn) {
+    if (s) s->paused = fn;
 }
 
 void ocg_free(ocg_session *s) {

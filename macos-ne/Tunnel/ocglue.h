@@ -14,6 +14,9 @@ typedef void (*ocg_log_fn)(void *ctx, int level, const char *line);
 /// openconnect kopan bağlantıyı yeniden kurduğunda çağrılır
 typedef void (*ocg_reconnected_fn)(void *ctx);
 
+/// ocg_reconnect isteği işlendi: eski bağlantı kapandı, yenisi kurulacak
+typedef void (*ocg_paused_fn)(void *ctx);
+
 /// Bağlanır (CSTP). Başarıda oturum, hatada NULL döner ve err'e mesaj yazar.
 /// servercert zorunlu: sunucu sadece kimlik doğrulamada görülen parmak iziyle kabul edilir.
 ocg_session *ocg_connect(const char *protocol, const char *url, const char *cookie,
@@ -45,6 +48,8 @@ void ocg_cancel(ocg_session *s);
 void ocg_reconnect(ocg_session *s);
 /// ocg_run'dan önce çağrılmalı
 void ocg_set_reconnected_handler(ocg_session *s, ocg_reconnected_fn fn);
+/// ocg_run'dan önce çağrılmalı
+void ocg_set_paused_handler(ocg_session *s, ocg_paused_fn fn);
 void ocg_free(ocg_session *s);
 
 #endif

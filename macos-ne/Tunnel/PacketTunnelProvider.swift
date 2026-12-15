@@ -79,6 +79,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             session = s
             ocg_set_reconnected_handler(s, reconnectedCallback)
+            ocg_set_paused_handler(s, pausedCallback)
             guard let gateway = ocg_gateway_addr(s).map({ String(cString: $0) }) else {
                 teardown()
                 return fail(TunnelError.noGateway.error("Sunucunun IP adresi alınamadı"), completionHandler)
@@ -208,7 +209,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard generation == pathGeneration, !cancelled else { return }
             if let s = session {
                 record("== ağ değişti, yeniden bağlanılıyor")
-                awaitingReconnect = true
                 ocg_reconnect(s)
             } else if let tunnel = openvpn {
                 record("== ağ değişti, yeniden bağlanılıyor")
@@ -220,6 +220,31 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     func didReconnect() {
         ioQueue.async { [self] in finishReconnect() }
+    }
+
+    /// Eski bağlantı kapandı. Ondan kalan paketler burada boşaltılır: "yeniden bağlandı" kanıtı
+    /// sayılırlarsa tünel kopukken bağlı görünür.
+    fileprivate func didPause() {
+        ioQueue.async { [self] in
+            guard !cancelled, bridgeFd >= 0 else { return }
+            drainFromOpenconnect()
+            awaitingReconnect = true
+        }
+    }
+
+    /// openconnect kopmayı kendisi fark edip yeniden bağlanmaya başladığında haber vermez,
+    /// sadece log yazar. Başarınca reconnected callback'i gelir.
+    private static func looksLikeReconnecting(_ line: String) -> Bool {
+        ["Read error on SSL session", "SSL negotiation with", "Failed to reconnect to"].contains { line.hasPrefix($0) }
+    }
+
+    private func connectionLost() {
+        ioQueue.async { [self] in
+            // pathObserver: tünel kurulu ve kapatılmıyor
+            guard pathObserver != nil, !cancelled, !reasserting else { return }
+            record("== bağlantı koptu, yeniden bağlanılıyor")
+            reasserting = true
+        }
     }
 
     private func finishReconnect() {
@@ -390,6 +415,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     fileprivate func logLine(_ level: Int32, _ line: String) {
         let safe = logs.add(line)
         os_log("%{public}@", log: osLog, type: level == 0 ? .error : .default, safe)
+        if Self.looksLikeReconnecting(line) { connectionLost() }
     }
 }
 
@@ -397,6 +423,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 private let reconnectedCallback: ocg_reconnected_fn = { ctx in
     guard let ctx else { return }
     Unmanaged<PacketTunnelProvider>.fromOpaque(ctx).takeUnretainedValue().didReconnect()
+}
+
+/// ocglue duraklama callback'i (C ABI, openconnect ana döngü thread'inden)
+private let pausedCallback: ocg_paused_fn = { ctx in
+    guard let ctx else { return }
+    Unmanaged<PacketTunnelProvider>.fromOpaque(ctx).takeUnretainedValue().didPause()
 }
 
 /// ocglue log callback'i (C ABI)
