@@ -72,14 +72,7 @@ pub fn on_status_change(app: &AppHandle, prev: Option<&Status>, cur: Option<&Sta
     }
     notify(app, &format!("{name} bağlantısı düştü"), "Yeniden bağlanılıyor…");
     let Some(id) = cur.profile_id.clone() else { return };
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = crate::do_connect(&app, &id) {
-            if e != crate::auth::CANCELLED {
-                notify(&app, &format!("{name} yeniden bağlanamadı"), &e);
-            }
-        }
-    });
+    crate::reconnect::start(app, id, name);
 }
 
 /// Bağlıyken profildeki health_host'a düzenli ping atar, sonucu "health" olayıyla yayar

@@ -5,6 +5,7 @@ mod health;
 mod legacy;
 mod openvpn;
 mod profiles;
+mod reconnect;
 mod settings;
 mod stats;
 mod totp;
@@ -56,7 +57,7 @@ pub(crate) struct AppState {
     /// Son sağlık kontrolü sonucu (bağlı değilken None)
     health: Mutex<Option<health::Health>>,
     /// Kısayolla açılınca panelin konumlanacağı son tray ikonu konumu
-    last_tray_rect: Mutex<Option<tauri::Rect>>,
+    last_tray_anchor: Mutex<Option<TrayAnchor>>,
     pending_prompt: Mutex<Option<mpsc::Sender<Option<String>>>>,
     busy: Mutex<Option<String>>,
     cancel: AtomicBool,
@@ -69,6 +70,8 @@ pub(crate) struct AppState {
     tunnel_was_up: AtomicBool,
     /// Uzantıdan alınan son log sırası (Status.log_seq; değişince arayüz logları çeker)
     log_seq: AtomicU64,
+    /// Otomatik yeniden bağlanma turu; kullanıcı araya girince artar ve eski tur durur
+    reconnect_generation: AtomicU64,
 }
 
 #[derive(Clone, Serialize)]
@@ -152,16 +155,34 @@ fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
         return;
     }
     let state = app.state::<AppState>();
-    if let Some(r) = rect {
-        *state.last_tray_rect.lock().unwrap() = Some(r);
+    if let Some(rect) = rect {
+        *state.last_tray_anchor.lock().unwrap() = Some(TrayAnchor { rect, cursor: logical_cursor(app) });
     }
-    let anchor = *state.last_tray_rect.lock().unwrap();
+    let anchor = *state.last_tray_anchor.lock().unwrap();
     if let Some(pos) = panel_position(&w, anchor) {
         let _ = w.set_position(pos);
     }
     let _ = w.show();
     let _ = w.set_focus();
     let _ = app.emit_to(PANEL_LABEL, "panel-shown", ());
+}
+
+/// Tıklanan tray ikonunun yeri
+#[derive(Clone, Copy)]
+struct TrayAnchor {
+    rect: tauri::Rect,
+    /// Tıklama anındaki imleç, tüm ekranlarda ortak mantıksal birimde (sadece macOS)
+    cursor: Option<(f64, f64)>,
+}
+
+/// macOS imleci ana ekranın ölçeğiyle çarpılmış verir; aynı ölçekle geri çevrilir
+fn logical_cursor(app: &AppHandle) -> Option<(f64, f64)> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let scale = app.primary_monitor().ok().flatten()?.scale_factor();
+    let p = app.cursor_position().ok()?;
+    Some((p.x / scale, p.y / scale))
 }
 
 /// Bir ekranın sınırları, o ekranın kendi ölçeğiyle mantıksal birimde
@@ -205,14 +226,20 @@ impl Screen {
 
 /// Paneli ikonun altına (görev çubuğu alttaysa üstüne) ortalar ve ikonun bulunduğu ekranın
 /// içinde tutar: ikon ekran kenarına yakınsa panel yan ekrana taşmaz.
-fn panel_position(w: &tauri::WebviewWindow, anchor: Option<tauri::Rect>) -> Option<tauri::Position> {
+fn panel_position(w: &tauri::WebviewWindow, anchor: Option<TrayAnchor>) -> Option<tauri::Position> {
     let screens: Vec<Screen> = w.available_monitors().ok()?.iter().map(Screen::of).collect();
-    let Some(r) = anchor else {
+    let Some(TrayAnchor { rect: r, cursor }) = anchor else {
         // Kısayol, ikon konumu bilinmiyor: ana ekranın sağ üstü
         let screen = w.primary_monitor().ok().flatten().map(|m| Screen::of(&m))?;
         let x = screen.x + screen.width - PANEL_WIDTH - PANEL_FALLBACK_MARGIN;
         return Some(screen.to_window(x, screen.y + MENU_BAR_HEIGHT));
     };
+    if let Some((cx, cy)) = cursor {
+        if let Some(screen) = screens.iter().find(|s| s.contains(cx, cy)) {
+            let (center, height) = menu_bar_icon(&r, cx, &screens);
+            return Some(screen.to_window(panel_x(screen, center), screen.y + height + PANEL_GAP));
+        }
+    }
     // İkon dikdörtgeni, ikonun bulunduğu ekranın ölçeğiyle fiziksel birimde gelir. Hangi ekran
     // olduğunu bulmak için her ekranı kendi ölçeğiyle dener.
     let pos = r.position.to_physical::<f64>(1.0);
@@ -224,8 +251,7 @@ fn panel_position(w: &tauri::WebviewWindow, anchor: Option<tauri::Rect>) -> Opti
     let (ix, iy) = (pos.x / screen.scale, pos.y / screen.scale);
     let (iw, ih) = (size.width / screen.scale, size.height / screen.scale);
 
-    let max_x = screen.x + screen.width - PANEL_WIDTH - PANEL_SCREEN_MARGIN;
-    let x = (ix + iw / 2.0 - PANEL_WIDTH / 2.0).min(max_x).max(screen.x + PANEL_SCREEN_MARGIN);
+    let x = panel_x(&screen, ix + iw / 2.0);
     // İkon ekranın alt yarısındaysa (Windows görev çubuğu) panel ikonun üstünde açılır
     let below = iy < screen.y + screen.height / 2.0;
     let y = if below {
@@ -235,6 +261,26 @@ fn panel_position(w: &tauri::WebviewWindow, anchor: Option<tauri::Rect>) -> Opti
         (iy - height - PANEL_GAP).max(screen.y)
     };
     Some(screen.to_window(x, y))
+}
+
+/// Paneli verilen noktaya ortalar, ekranın yan kenarlarından taşırmaz
+fn panel_x(screen: &Screen, center: f64) -> f64 {
+    let max_x = screen.x + screen.width - PANEL_WIDTH - PANEL_SCREEN_MARGIN;
+    (center - PANEL_WIDTH / 2.0).min(max_x).max(screen.x + PANEL_SCREEN_MARGIN)
+}
+
+/// macOS menü çubuğu ikonunun yatay ortası ve yüksekliği. Dikdörtgenin hangi ekran ölçeğiyle
+/// çarpıldığı bilinmez (Retina + normal monitörde aynı sayı iki ekrana da uyabilir); imleç
+/// ikonun üstünde olduğundan doğru ölçek, imleci içine alan ölçektir. macOS ikonun öteki
+/// ekrandaki kopyasının yerini bildirdiyse hiçbiri uymaz ve imlecin yeri kullanılır.
+fn menu_bar_icon(rect: &tauri::Rect, cursor_x: f64, screens: &[Screen]) -> (f64, f64) {
+    let pos = rect.position.to_physical::<f64>(1.0);
+    let size = rect.size.to_physical::<f64>(1.0);
+    screens
+        .iter()
+        .map(|s| (pos.x / s.scale, size.width / s.scale, size.height / s.scale))
+        .find(|(x, width, _)| (*x..=x + width).contains(&cursor_x))
+        .map_or((cursor_x, MENU_BAR_HEIGHT), |(x, width, height)| (x + width / 2.0, height))
 }
 
 /// macOS: ana pencere açıkken Dock'ta görün, kapalıyken sadece menü çubuğunda kal
@@ -523,6 +569,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "show" => show_window(app),
         "quit" => quit(app),
         "disconnect" => {
+            reconnect::stop(app);
             let app = app.clone();
             std::thread::spawn(move || {
                 if let Err(e) = do_disconnect(&app) {
@@ -532,6 +579,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         other => {
             if let Some(pid) = other.strip_prefix("connect:") {
+                reconnect::stop(app);
                 let app = app.clone();
                 let pid = pid.to_string();
                 std::thread::spawn(move || {
@@ -625,6 +673,7 @@ fn reset_choices(state: State<'_, AppState>, id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn connect(app: AppHandle, id: String) -> Result<(), String> {
+    reconnect::stop(&app);
     tauri::async_runtime::spawn_blocking(move || do_connect(&app, &id))
         .await
         .map_err(|e| e.to_string())?
@@ -632,6 +681,7 @@ async fn connect(app: AppHandle, id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn disconnect(app: AppHandle) -> Result<(), String> {
+    reconnect::stop(&app);
     tauri::async_runtime::spawn_blocking(move || do_disconnect(&app))
         .await
         .map_err(|e| e.to_string())?
@@ -639,7 +689,8 @@ async fn disconnect(app: AppHandle) -> Result<(), String> {
 
 /// Kimlik doğrulama sürerken bağlanmayı iptal eder (tünel kurulduysa disconnect kullanılır).
 #[tauri::command]
-fn cancel_connect(state: State<'_, AppState>) {
+fn cancel_connect(app: AppHandle, state: State<'_, AppState>) {
+    reconnect::stop(&app);
     state.cancel.store(true, Ordering::Relaxed);
     if let Some(tx) = state.pending_prompt.lock().unwrap().take() {
         let _ = tx.send(None);
@@ -866,7 +917,7 @@ pub fn run() {
                 store: Store::new(dir.clone()),
                 settings_store: SettingsStore::new(dir),
                 health: Mutex::new(None),
-                last_tray_rect: Mutex::new(None),
+                last_tray_anchor: Mutex::new(None),
                 pending_prompt: Mutex::new(None),
                 busy: Mutex::new(None),
                 cancel: AtomicBool::new(false),
@@ -875,6 +926,7 @@ pub fn run() {
                 tunnel_expected: AtomicBool::new(false),
                 tunnel_was_up: AtomicBool::new(false),
                 log_seq: AtomicU64::new(0),
+                reconnect_generation: AtomicU64::new(0),
             });
 
             let handle = app.handle().clone();
@@ -973,4 +1025,39 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f64, width: f64, height: f64) -> tauri::Rect {
+        tauri::Rect {
+            position: tauri::PhysicalPosition::new(x, 0.0).into(),
+            size: tauri::PhysicalSize::new(width, height).into(),
+        }
+    }
+
+    fn screens() -> Vec<Screen> {
+        vec![
+            Screen { x: 0.0, y: 0.0, width: 1728.0, height: 1117.0, scale: 2.0 },
+            Screen { x: 1728.0, y: 0.0, width: 1920.0, height: 1080.0, scale: 1.0 },
+        ]
+    }
+
+    #[test]
+    fn icon_on_external_monitor_is_not_read_with_retina_scale() {
+        // 3000 / 2 = 1500 would also fall inside the laptop screen
+        assert_eq!(menu_bar_icon(&rect(3000.0, 30.0, 24.0), 3010.0, &screens()), (3015.0, 24.0));
+    }
+
+    #[test]
+    fn icon_on_retina_screen_uses_its_scale() {
+        assert_eq!(menu_bar_icon(&rect(3000.0, 60.0, 74.0), 1510.0, &screens()), (1515.0, 37.0));
+    }
+
+    #[test]
+    fn icon_reported_on_another_screen_falls_back_to_cursor() {
+        assert_eq!(menu_bar_icon(&rect(3000.0, 60.0, 74.0), 2500.0, &screens()), (2500.0, MENU_BAR_HEIGHT));
+    }
 }
