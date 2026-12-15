@@ -154,6 +154,11 @@ export const CANCELLED = "İptal edildi";
 
 export const protocolLabel = (p: string) => PROTOCOLS.find((x) => x.value === p)?.label ?? p;
 
+export interface TotpAccount {
+  label: string;
+  secret: string;
+}
+
 export const api = {
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, password: string | null, ovpnConfig: string | null = null) =>
@@ -175,6 +180,7 @@ export const api = {
   setSettings: ({ launch_at_login, ...settings }: AppSettings) =>
     invoke<void>("set_settings", { settings, launchAtLogin: launch_at_login }),
   setTotp: (id: string, secret: string) => invoke<void>("set_totp", { id, secret }),
+  readTotpQr: (text: string) => invoke<TotpAccount[]>("read_totp_qr", { text }),
   forgetTotp: (id: string) => invoke<void>("forget_totp", { id }),
   getHealth: () => invoke<Health | null>("get_health"),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),

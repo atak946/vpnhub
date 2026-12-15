@@ -61,3 +61,9 @@ Windows kurucusu `openconnect\` klasörüne aşağıdakileri koyar. Bunlar deği
 | `vpnhub-ovpn.exe`: OpenVPN 3 core (MPL-2.0), asio (BSL-1.0, yamalı), fmt (MIT), xxHash (BSD-2-Clause), `tap-windows.h` (MIT) ile derlenir; OpenSSL (Apache-2.0) ve lz4 (BSD-2-Clause) DLL'leri MSYS2'den | Yukarıdaki lisanslar | `ovpn/` ve https://github.com/OpenVPN/openvpn3 |
 
 LGPL kapsamındaki DLL'ler ayrı dosyalardır ve değiştirilmiş sürümleriyle yer değiştirilebilir.
+
+## Arayüz (tüm platformlar)
+
+| Kütüphane | Lisans | Kaynak |
+|---|---|---|
+| jsQR | Apache-2.0 | https://github.com/cozmo/jsQR |

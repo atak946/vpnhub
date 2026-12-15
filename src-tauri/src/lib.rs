@@ -9,6 +9,7 @@ mod reconnect;
 mod settings;
 mod stats;
 mod totp;
+mod totp_import;
 mod tray_icon;
 mod updater;
 // macOS: ağ uzantısı kontrol aracı; Windows: VPN Hub hizmetinin named pipe istemcisi (aynı API)
@@ -782,6 +783,12 @@ fn set_settings(app: AppHandle, state: State<'_, AppState>, settings: AppSetting
     Ok(())
 }
 
+/// QR görselinden okunan metni çözer (profil düzenleyici)
+#[tauri::command]
+fn read_totp_qr(text: String) -> Result<Vec<totp_import::Account>, String> {
+    totp::accounts_in(&text)
+}
+
 #[tauri::command]
 fn set_totp(state: State<'_, AppState>, id: String, secret: String) -> Result<(), String> {
     let normalized = totp::normalize_secret(&secret)?;
@@ -1015,6 +1022,7 @@ pub fn run() {
             get_settings,
             set_settings,
             set_totp,
+            read_totp_qr,
             forget_totp,
             get_health,
         ])

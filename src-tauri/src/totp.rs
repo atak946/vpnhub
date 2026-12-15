@@ -1,6 +1,7 @@
 //! RFC 6238 TOTP (HMAC-SHA1, 30 sn, 6 hane) — Google Authenticator ile aynı.
 //! Gizli anahtar Keychain'de durur; burada sadece kod üretilir.
 
+use crate::totp_import::{self, Account};
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,9 +9,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const STEP_SECS: u64 = 30;
 const DIGITS: u32 = 6;
 
+/// QR'dan okunan metindeki hesaplar (tekli `otpauth://` ya da Authenticator aktarma kodu)
+pub fn accounts_in(text: &str) -> Result<Vec<Account>, String> {
+    if totp_import::is_migration(text) {
+        return totp_import::parse(text);
+    }
+    if !text.trim().starts_with("otpauth://") {
+        return Err("Bu QR bir doğrulama kodu anahtarı içermiyor".into());
+    }
+    Ok(vec![Account { label: "Hesap".into(), secret: normalize_secret(text)? }])
+}
+
 /// Kullanıcının yapıştırdığı değeri normalize eder: düz base32 ya da `otpauth://...?secret=...` URI'si.
 pub fn normalize_secret(input: &str) -> Result<String, String> {
     let raw = input.trim();
+    if totp_import::is_migration(raw) {
+        let mut accounts = totp_import::parse(raw)?;
+        return match accounts.len() {
+            1 => Ok(accounts.remove(0).secret),
+            n => Err(format!("Aktarma kodunda {n} hesap var; Authenticator'da sadece VPN hesabını seçip yeniden aktarın")),
+        };
+    }
     let secret = if raw.starts_with("otpauth://") {
         raw.split(['?', '&'])
             .find_map(|kv| kv.strip_prefix("secret="))

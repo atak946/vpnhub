@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
-import { api, emptyProfile, OPENVPN, PROTOCOLS, protocolTile, type OvpnInspection, type Profile } from "../api";
+import { api, emptyProfile, OPENVPN, PROTOCOLS, protocolTile, type OvpnInspection, type Profile, type TotpAccount } from "../api";
 import Icon from "./Icon.vue";
 import { text } from "../platform";
+import { readQr } from "../qr";
 
 const props = defineProps<{ profile: Profile | null }>();
 const emit = defineEmits<{ (e: "close"): void; (e: "saved", p: Profile): void }>();
@@ -61,6 +62,37 @@ async function pickOvpn(e: Event) {
     ovpnInfo.value = null;
     ovpnText.value = null;
     ovpnFile.value = "";
+    error.value = String(err);
+  } finally {
+    input.value = "";
+  }
+}
+
+// Authenticator'ın aktarma QR'ı (ya da ilk kurulum QR'ı) görsel dosyasından okunur
+const qrInput = ref<HTMLInputElement | null>(null);
+const qrAccounts = ref<TotpAccount[]>([]);
+const qrMessage = ref("");
+
+function useAccount(a: TotpAccount) {
+  totpSecret.value = a.secret;
+  qrAccounts.value = [];
+  qrMessage.value = `${a.label} okundu. Kaydet'e basınca eklenir.`;
+}
+
+async function pickQr(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  error.value = null;
+  qrMessage.value = "";
+  qrAccounts.value = [];
+  try {
+    const content = await readQr(file);
+    if (!content) throw "Görselde QR kodu bulunamadı. QR'ın tamamı net görünmeli.";
+    const accounts = await api.readTotpQr(content);
+    if (accounts.length === 1) useAccount(accounts[0]);
+    else qrAccounts.value = accounts;
+  } catch (err) {
     error.value = String(err);
   } finally {
     input.value = "";
@@ -254,19 +286,33 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             <span class="field__hint">Bağlıyken 20 sn'de bir ping atılır; tünel açık ama iç ağa erişilemiyorsa uyarır.</span>
           </label>
 
-          <label class="field">
-            <span class="field__label">Authenticator anahtarı (TOTP)</span>
-            <input
-              v-model="totpSecret"
-              class="input mono"
-              type="password"
-              autocomplete="off"
-              :placeholder="form.has_totp ? 'Kayıtlı — değiştirmek için yapıştır' : 'Base32 anahtar ya da otpauth:// adresi'"
-            />
-            <span class="field__hint field__hint--warn">
-              Kod otomatik üretilir, telefon gerekmez. Bu, ikinci faktörü bu Mac'e taşır; şirket politikana uygun olduğundan emin ol.
+          <div class="field">
+            <label class="field__label" for="totp-secret">Authenticator anahtarı (TOTP)</label>
+            <div class="totp">
+              <input
+                id="totp-secret"
+                v-model="totpSecret"
+                class="input mono"
+                type="password"
+                autocomplete="off"
+                :placeholder="form.has_totp ? 'Kayıtlı — değiştirmek için yapıştır' : 'Base32 anahtar ya da otpauth:// adresi'"
+              />
+              <button type="button" class="btn" @click="qrInput?.click()">QR görseli seç…</button>
+              <input ref="qrInput" type="file" accept="image/*" hidden @change="pickQr" />
+            </div>
+            <div v-if="qrAccounts.length" class="totp__accounts">
+              <span class="field__hint">VPN hesabını seç:</span>
+              <button v-for="(a, i) in qrAccounts" :key="i" type="button" class="btn" @click="useAccount(a)">{{ a.label }}</button>
+            </div>
+            <span v-if="qrMessage" class="field__hint" role="status">{{ qrMessage }}</span>
+            <span class="field__hint">
+              Google Authenticator: Hesapları aktar → Dışa aktar → VPN hesabı. QR'ın görselini seç; bu bilgisayarda okunur.
+              Ekledikten sonra görseli sil.
             </span>
-          </label>
+            <span class="field__hint field__hint--warn">
+              Kod otomatik üretilir, telefon gerekmez. Bu, ikinci faktörü bu bilgisayara taşır; şirket politikana uygun olduğundan emin ol.
+            </span>
+          </div>
         </div>
 
         <ul v-if="form.id && (form.has_password || form.has_totp || form.servercert || savedChoices.length)" class="saved">
@@ -332,6 +378,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .ovpn__info { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .ovpn__remote { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovpn__meta { font-size: 12px; color: var(--text-muted); }
+.totp { display: flex; gap: 8px; }
+.totp .input { flex: 1; min-width: 0; }
+.totp .btn { flex-shrink: 0; }
+.totp__accounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .field__hint--warn { color: #9a6a00; }
 textarea.input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
