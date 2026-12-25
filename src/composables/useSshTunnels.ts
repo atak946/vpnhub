@@ -80,9 +80,9 @@ export function useSshTunnels() {
     toggle: (id: string) => guarded(isOpen(id) ? api.disconnectSshTunnel(id) : api.connectSshTunnel(id)),
     remove: (id: string) => guarded(api.deleteSshTunnel(id)),
     /** value null: vazgeçildi */
-    answer(value: string | null, remember: boolean) {
-      const p = prompts.value.shift();
-      if (p) void guarded(api.answerSshPrompt(p.prompt_id, value, remember));
+    answer(promptId: number, value: string | null, remember: boolean) {
+      prompts.value = prompts.value.filter((p) => p.prompt_id !== promptId);
+      void guarded(api.answerSshPrompt(promptId, value, remember));
     },
   };
 }

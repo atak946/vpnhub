@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::net::Shutdown;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -10,6 +10,7 @@ use russh::keys::{HashAlg, PrivateKey};
 use russh::server::{self, Auth, Msg, Response, Session};
 use russh::{Channel, ChannelOpenFailure, MethodKind, MethodSet};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 
 pub const PASSWORD: &str = "dogru-parola";
@@ -21,13 +22,15 @@ pub struct Options {
     /// 0: boş bir port seçilir
     pub port: u16,
     pub keyboard_only: bool,
+    /// Parolayla giriş kapalı, sadece SSH anahtarı
+    pub key_only: bool,
     /// Paroladan sonra sorulan soru ve beklenen cevap (keyboard-interactive)
     pub extra: Option<(&'static str, &'static str)>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { key_seed: 1, port: 0, keyboard_only: false, extra: None }
+        Self { key_seed: 1, port: 0, keyboard_only: false, key_only: false, extra: None }
     }
 }
 
@@ -53,6 +56,10 @@ impl TestServer {
         methods.push(MethodKind::KeyboardInteractive);
         if !opts.keyboard_only {
             methods.push(MethodKind::Password);
+        }
+        if opts.key_only {
+            methods = MethodSet::empty();
+            methods.push(MethodKind::PublicKey);
         }
         let mut config = server::Config::default();
         config.keys = vec![key];
@@ -214,6 +221,40 @@ pub async fn reply_after_eof(reply: Vec<u8>) -> u16 {
         }
     });
     port
+}
+
+/// Hedefin önünde duran, istenince veri taşımayı bırakan ağ: bağlantı açık kalır ama hiçbir şey geçmez
+pub async fn freezable_proxy(target: u16) -> (u16, Arc<AtomicBool>) {
+    let frozen = Arc::new(AtomicBool::new(false));
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    // Küçük tampon: donunca gönderen taraf hemen dolsun
+    socket.set_recv_buffer_size(8 * 1024).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let l = socket.listen(8).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let state = frozen.clone();
+    tokio::spawn(async move {
+        while let Ok((a, _)) = l.accept().await {
+            let b = TcpStream::connect(("127.0.0.1", target)).await.unwrap();
+            let ((ar, aw), (br, bw)) = (a.into_split(), b.into_split());
+            tokio::spawn(pump(ar, bw, state.clone()));
+            tokio::spawn(pump(br, aw, state.clone()));
+        }
+    });
+    (port, frozen)
+}
+
+async fn pump(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, frozen: Arc<AtomicBool>) {
+    let mut buf = [0; 4096];
+    while let Ok(n) = from.read(&mut buf).await {
+        if frozen.load(Ordering::SeqCst) {
+            // Soketler açık kalsın
+            std::future::pending::<()>().await;
+        }
+        if n == 0 || to.write_all(&buf[..n]).await.is_err() {
+            break;
+        }
+    }
 }
 
 /// Şu an kimsenin dinlemediği bir port

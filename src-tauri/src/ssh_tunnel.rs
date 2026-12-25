@@ -23,6 +23,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(30);
 const KEEPALIVE_MAX: usize = 4;
+/// Yazma takılıysa (yükleme sırasında ağ gitti) russh keepalive sayamaz; bunu inactivity sınırı yakalar.
+/// Sağlam bağlantıda keepalive cevapları geldiği için dolmaz.
+const INACTIVITY: Duration = Duration::from_secs(150);
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+const PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 /// accept() hata verirse (ör. dosya tanıtıcısı bitti) boşa dönmeyi önler
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 
@@ -33,6 +38,8 @@ pub enum SshError {
     UnknownHostKey { fingerprint: String },
     HostKeyChanged { expected: String, actual: String },
     AuthRejected,
+    /// Sunucu sadece SSH anahtarı gibi başka yöntemler kabul ediyor
+    PasswordNotSupported,
     /// Sunucu ek soru sordu ama cevaplayacak kullanıcı yok
     InputRequired,
     Cancelled,
@@ -50,6 +57,9 @@ impl fmt::Display for SshError {
                  Değişiklik beklenen bir şeyse tüneli düzenleyip sunucu kimliğini sıfırla."
             ),
             Self::AuthRejected => write!(f, "Kullanıcı adı ya da parola kabul edilmedi"),
+            Self::PasswordNotSupported => {
+                write!(f, "Sunucu parolayla girişe izin vermiyor. VPN Hub SSH anahtarını desteklemiyor.")
+            }
             Self::InputRequired => write!(f, "Giriş gerekiyor"),
             Self::Cancelled => write!(f, "Vazgeçildi"),
             Self::NoPorts => write!(f, "Yerel portların hiçbiri açılamadı; başka bir program kullanıyor olabilir"),
@@ -112,6 +122,7 @@ impl Session {
         let mut config = client::Config::default();
         config.keepalive_interval = Some(KEEPALIVE);
         config.keepalive_max = KEEPALIVE_MAX;
+        config.inactivity_timeout = Some(INACTIVITY);
         config.nodelay = true;
         let connected = tokio::time::timeout(CONNECT_TIMEOUT, client::connect(Arc::new(config), (t.host.as_str(), t.port), handler))
             .await
@@ -137,7 +148,9 @@ impl Session {
     }
 
     pub async fn disconnect(&self) {
-        let _ = self.handle.disconnect(Disconnect::ByApplication, "", "").await;
+        // Takılmış oturumun kuyruğu dolu olabilir; veda mesajı için beklenmez
+        let bye = self.handle.disconnect(Disconnect::ByApplication, "", "");
+        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, bye).await;
     }
 }
 
@@ -158,6 +171,16 @@ async fn authenticate(
     password: &str,
     asker: Option<&dyn Asker>,
 ) -> Result<(), SshError> {
+    // Boş deneme sunucunun kabul ettiği yöntemleri öğretir; başarısız giriş sayılmaz
+    match reply(handle.authenticate_none(user)).await? {
+        AuthResult::Success => return Ok(()),
+        AuthResult::Failure { remaining_methods: m, .. } => {
+            if !m.contains(&MethodKind::Password) && !m.contains(&MethodKind::KeyboardInteractive) {
+                return Err(SshError::PasswordNotSupported);
+            }
+        }
+    }
+
     // Parola kabul edilip ikinci adım istendiyse ilk soru artık parola değildir
     let password_accepted = match reply(handle.authenticate_password(user, password)).await? {
         AuthResult::Success => return Ok(()),
@@ -202,6 +225,8 @@ async fn authenticate(
 
 // ---------- Yerel portlar ----------
 
+const PORT_BUSY: &str = "port kullanımda";
+
 #[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct ForwardStatus {
     pub local_port: u16,
@@ -228,13 +253,17 @@ impl Listeners {
         let (link, _) = watch::channel(None);
         let mut out = Listeners { status: Vec::new(), addrs: Vec::new(), link, tasks: Vec::new() };
         for f in forwards {
+            if someone_listens(f.local_port).await {
+                out.status.push(ForwardStatus { local_port: f.local_port, error: Some(PORT_BUSY.into()) });
+                continue;
+            }
             let error = match TcpListener::bind((Ipv4Addr::LOCALHOST, f.local_port)).await {
                 Ok(l) => {
                     out.addrs.extend(l.local_addr().ok());
                     out.tasks.push(tokio::spawn(accept_loop(l, f.clone(), out.link.subscribe())));
                     None
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Some("port kullanımda".to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Some(PORT_BUSY.to_string()),
                 Err(e) => Some(format!("port açılamadı: {e}")),
             };
             out.status.push(ForwardStatus { local_port: f.local_port, error });
@@ -276,6 +305,17 @@ impl Drop for Listeners {
     }
 }
 
+/// macOS, 0.0.0.0'ı dinleyen bir program varken 127.0.0.1'e bağlanmaya izin verir; o zaman tünel
+/// programın trafiğini sessizce üzerine alırdı.
+async fn someone_listens(port: u16) -> bool {
+    let connect = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+    match tokio::time::timeout(PORT_PROBE_TIMEOUT, connect).await {
+        // Kaynak port hedefle aynı seçilirse TCP kendine bağlanır: dinleyen yok demektir
+        Ok(Ok(s)) => s.local_addr().ok() != s.peer_addr().ok(),
+        _ => false,
+    }
+}
+
 async fn accept_loop(listener: TcpListener, f: Forward, link: watch::Receiver<Option<Link>>) {
     // Görev iptal edilince açık bağlantılar da JoinSet ile birlikte kapanır
     let mut connections = JoinSet::new();
@@ -313,7 +353,7 @@ async fn relay(mut socket: TcpStream, f: Forward, link: Link) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssh_test_server::{echo_server, free_port, reply_after_eof, Options, TestServer, PASSWORD};
+    use crate::ssh_test_server::{echo_server, free_port, freezable_proxy, reply_after_eof, Options, TestServer, PASSWORD};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -514,5 +554,49 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(200), s.closed()).await.is_err());
         srv.drop_connections();
         tokio::time::timeout(Duration::from_secs(2), s.closed()).await.unwrap();
+    }
+
+    /// Yükleme sürerken ağ giderse russh'ın yazması takılır ve keepalive işlemez
+    #[tokio::test]
+    async fn frozen_upload_is_noticed_and_disconnect_does_not_hang() {
+        let srv = TestServer::start(Options::default()).await;
+        let (proxy, frozen) = freezable_proxy(srv.port).await;
+        let port = free_port();
+        let mut t = tunnel(&srv, vec![forward(port, echo_server().await)]);
+        t.port = proxy;
+        let l = Listeners::bind(&t.forwards).await.unwrap();
+        let s = Session::open(&t, PASSWORD, None).await.unwrap();
+        l.attach(Some(&s));
+        let mut c = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        c.write_all(b"x").await.unwrap();
+        c.read_exact(&mut [0]).await.unwrap();
+
+        frozen.store(true, Ordering::SeqCst);
+        let chunk = vec![7; 64 * 1024];
+        while tokio::time::timeout(Duration::from_millis(500), c.write_all(&chunk)).await.is_ok() {}
+        let mut waiting = Vec::new();
+        for _ in 0..20 {
+            waiting.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        tokio::time::pause();
+        tokio::time::timeout(Duration::from_secs(5), s.disconnect()).await.expect("kesme takıldı");
+        tokio::time::timeout(Duration::from_secs(200), s.closed()).await.expect("kopma fark edilmedi");
+    }
+
+    #[tokio::test]
+    async fn port_taken_on_all_interfaces_is_busy() {
+        let taken = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let e = Listeners::bind(&[forward(taken.local_addr().unwrap().port(), 1)]).await.err();
+        assert!(matches!(e, Some(SshError::NoPorts)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn key_only_server_is_not_a_wrong_password() {
+        let srv = TestServer::start(Options { key_only: true, ..Default::default() }).await;
+        let e = Session::open(&tunnel(&srv, vec![]), PASSWORD, None).await.err();
+        assert!(matches!(e, Some(SshError::PasswordNotSupported)), "{e:?}");
+        assert_eq!(srv.password_attempts(), 0);
     }
 }

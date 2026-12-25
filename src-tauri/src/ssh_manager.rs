@@ -113,19 +113,20 @@ impl Manager {
 
     /// Kullanıcı istedi: gerekirse soru sorar. Tünel zaten açık ya da açılıyorsa bir şey yapmaz.
     pub fn connect(&self, id: &str) {
-        self.start(id, true);
+        self.start(id, true, false);
     }
 
     /// "Uygulama açılınca bağlan" işaretli tüneller. Soru gerektirecek olanlar atlanır.
     pub fn start_auto(&self) {
         for t in self.0.store.load().unwrap_or_default() {
             if t.auto_start && t.has_password && t.host_key.is_some() {
-                self.start(&t.id, false);
+                self.start(&t.id, false, true);
             }
         }
     }
 
-    fn start(&self, id: &str, attended: bool) {
+    /// attended: soru sorulabilir. retrying: sunucuya ulaşılamazsa pes etmeden yeniden denenir.
+    fn start(&self, id: &str, attended: bool, retrying: bool) {
         let (cancel, mut cancelled) = watch::channel(false);
         let (done_tx, done) = watch::channel(());
         {
@@ -149,7 +150,7 @@ impl Manager {
             let mut live = Live::default();
             let end = tokio::select! {
                 _ = cancelled.wait_for(|c| *c) => Err(SshError::Cancelled.into()),
-                r = inner.run(&id, attended, &mut live) => r,
+                r = inner.run(&id, attended, retrying, &mut live) => r,
             };
             live.close().await;
             inner.finish(&id, end.err());
@@ -187,14 +188,18 @@ impl Manager {
     pub async fn save(&self, t: Tunnel, password: Option<String>) -> Result<Tunnel, String> {
         let t = ssh_store::checked(t)?;
         let is_new = t.id.is_empty();
-        let was_open = self.0.entries.lock().unwrap().get(&t.id).is_some_and(|e| e.run.is_some());
+        let (was_open, retrying) = match self.0.entries.lock().unwrap().get(&t.id) {
+            // Bağlanmış ya da yeniden deneyen tünel, düzenlenince de denemeyi sürdürür
+            Some(e) if e.run.is_some() => (true, matches!(e.state.phase, Phase::Connected | Phase::Reconnecting)),
+            _ => (false, false),
+        };
         if was_open {
             self.disconnect(&t.id).await;
         }
         let id = t.id.clone();
         let result = self.store_with_password(t, password, is_new).await;
         if was_open {
-            self.connect(&id);
+            self.start(&id, true, retrying);
         }
         result
     }
@@ -313,8 +318,7 @@ impl Inner {
     }
 
     /// Tünel kapanana kadar sürer; hep Err ile biter
-    async fn run(&self, id: &str, mut attended: bool, live: &mut Live) -> Result<(), Stop> {
-        let mut retrying = !attended;
+    async fn run(&self, id: &str, mut attended: bool, mut retrying: bool, live: &mut Live) -> Result<(), Stop> {
         let mut dropped = false;
         let mut wait = self.first_wait;
         loop {
@@ -794,6 +798,22 @@ mod tests {
         w.phase(Phase::Connected).await;
         assert!(is_free(w.port).await);
         assert!(w.echoes(new_port).await);
+    }
+
+    #[tokio::test]
+    async fn renaming_while_reconnecting_keeps_trying() {
+        let mut w = ready(Options::default()).await;
+        w.m.connect(&w.id);
+        w.phase(Phase::Connected).await;
+        let port = w.srv.port;
+        let old = std::mem::replace(&mut w.srv, TestServer::start(Options::default()).await);
+        old.stop().await;
+        w.phase(Phase::Reconnecting).await;
+        let t = Tunnel { name: "Yeni ad".into(), ..w.store.get(&w.id).unwrap() };
+        w.m.save(t, None).await.unwrap();
+        w.phase(Phase::Reconnecting).await;
+        w.srv = TestServer::start(Options { port, ..Default::default() }).await;
+        w.phase(Phase::Connected).await;
     }
 
     #[tokio::test]

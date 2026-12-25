@@ -7,6 +7,11 @@ import { text } from "../platform";
 const props = defineProps<{ event: SshPromptEvent }>();
 const { answer } = useSshTunnels();
 
+/** Sıradaki soru aynı yerde açılır: önceki pencereye yapılan çift tık onu görülmeden onaylamasın */
+const ARM_MS = 500;
+const armed = ref(false);
+const armTimer = window.setTimeout(() => (armed.value = true), ARM_MS);
+
 const value = ref("");
 const input = ref<HTMLInputElement | null>(null);
 const remember = ref(true);
@@ -15,21 +20,29 @@ const secret = computed(() => prompt.value.kind === "password" || (prompt.value.
 const title = computed(() => (prompt.value.kind === "host_key" ? "Bu sunucuya güveniyor musun?" : "Giriş gerekiyor"));
 
 function submit() {
-  answer(value.value, prompt.value.kind === "password" && remember.value);
+  if (!armed.value) return;
+  answer(props.event.prompt_id, value.value, prompt.value.kind === "password" && remember.value);
 }
 
 /** Yakalama aşamasında: Esc alttaki düzenleme penceresini de kapatmasın */
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
   e.stopImmediatePropagation();
-  answer(null, false);
+  cancel();
+}
+
+function cancel() {
+  answer(props.event.prompt_id, null, false);
 }
 onMounted(() => {
   window.addEventListener("keydown", onKey, true);
   // autofocus sayfada yalnızca ilk alan için çalışır
   input.value?.focus();
 });
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+onUnmounted(() => {
+  clearTimeout(armTimer);
+  window.removeEventListener("keydown", onKey, true);
+});
 </script>
 
 <template>
@@ -58,8 +71,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey, true));
       </template>
 
       <footer>
-        <button type="button" class="btn" @click="answer(null, false)">Vazgeç</button>
-        <button type="submit" class="btn btn--primary">
+        <button type="button" class="btn" @click="cancel">Vazgeç</button>
+        <button type="submit" class="btn btn--primary" :disabled="!armed">
           {{ prompt.kind === "host_key" ? "Güven ve bağlan" : "Bağlan" }}
         </button>
       </footer>
