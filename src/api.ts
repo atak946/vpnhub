@@ -159,7 +159,61 @@ export interface TotpAccount {
   secret: string;
 }
 
+export interface SshForward {
+  label: string;
+  local_port: number;
+  remote_host: string;
+  remote_port: number;
+}
+
+export interface SshTunnel {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  forwards: SshForward[];
+  /** Onaylanan sunucu anahtarı (SHA256:...) */
+  host_key: string | null;
+  has_password: boolean;
+  auto_start: boolean;
+  auto_reconnect: boolean;
+}
+
+export type SshPhase = "off" | "connecting" | "connected" | "reconnecting" | "failed";
+
+export interface SshTunnelState {
+  id: string;
+  phase: SshPhase;
+  /** Bağlandığı an (unix sn) */
+  since: number | null;
+  message: string | null;
+  forwards: { local_port: number; error: string | null }[];
+}
+
+export interface SshPromptEvent {
+  prompt_id: number;
+  tunnel_id: string;
+  tunnel_name: string;
+  prompt:
+    | { kind: "host_key"; fingerprint: string }
+    | { kind: "password"; retry: boolean }
+    | { kind: "question"; text: string; secret: boolean };
+}
+
 export const api = {
+  listSshTunnels: () => invoke<SshTunnel[]>("list_ssh_tunnels"),
+  sshTunnelStates: () => invoke<SshTunnelState[]>("ssh_tunnel_states"),
+  saveSshTunnel: (tunnel: SshTunnel, password: string | null) =>
+    invoke<SshTunnel>("save_ssh_tunnel", { tunnel, password }),
+  deleteSshTunnel: (id: string) => invoke<void>("delete_ssh_tunnel", { id }),
+  connectSshTunnel: (id: string) => invoke<void>("connect_ssh_tunnel", { id }),
+  disconnectSshTunnel: (id: string) => invoke<void>("disconnect_ssh_tunnel", { id }),
+  forgetSshPassword: (id: string) => invoke<void>("forget_ssh_password", { id }),
+  resetSshHostKey: (id: string) => invoke<void>("reset_ssh_host_key", { id }),
+  answerSshPrompt: (promptId: number, value: string | null, remember: boolean) =>
+    invoke<void>("answer_ssh_prompt", { promptId, value, remember }),
+  pendingSshPrompts: () => invoke<SshPromptEvent[]>("pending_ssh_prompts"),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (profile: Profile, password: string | null, ovpnConfig: string | null = null) =>
     invoke<Profile>("save_profile", { profile, password, ovpnConfig }),
