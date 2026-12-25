@@ -7,6 +7,7 @@ mod openvpn;
 mod profiles;
 mod reconnect;
 mod settings;
+mod ssh_store;
 mod stats;
 mod totp;
 mod totp_import;
