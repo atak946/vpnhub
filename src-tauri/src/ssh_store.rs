@@ -83,8 +83,7 @@ impl TunnelStore {
 
     /// host_key ve has_password arayüzden alınmaz: onları sadece bağlantı akışı değiştirir
     pub fn save(&self, t: Tunnel) -> Result<Tunnel, String> {
-        let mut t = normalized(t);
-        validate(&t)?;
+        let mut t = checked(t)?;
         self.modify(|list| {
             if t.id.is_empty() {
                 t.id = new_id(list);
@@ -143,6 +142,13 @@ fn new_id(list: &[Tunnel]) -> String {
         n += 1;
     }
     format!("ssh-{n}")
+}
+
+/// Boşlukları kırpar ve doğrular
+pub fn checked(t: Tunnel) -> Result<Tunnel, String> {
+    let t = normalized(t);
+    validate(&t)?;
+    Ok(t)
 }
 
 fn normalized(mut t: Tunnel) -> Tunnel {

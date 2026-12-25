@@ -7,6 +7,7 @@ mod openvpn;
 mod profiles;
 mod reconnect;
 mod settings;
+mod ssh_manager;
 mod ssh_store;
 #[cfg(test)]
 mod ssh_test_server;
