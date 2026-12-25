@@ -9,6 +9,7 @@ import { useVpn } from "../composables/useVpn";
 import Icon, { type IconName } from "./Icon.vue";
 import ProfilePicker from "./ProfilePicker.vue";
 import PromptPane from "./PromptPane.vue";
+import SshPanelSection from "./SshPanelSection.vue";
 import { text } from "../platform";
 
 const SELECTED_KEY = "vpnhub.panel.selected";
@@ -247,6 +248,8 @@ watch(activeId, (id) => id && pick(id), { immediate: true });
           </dl>
         </div>
       </div>
+
+      <SshPanelSection />
 
       <footer class="foot">
         <button type="button" class="foot__open" @click="api.showMain()">
