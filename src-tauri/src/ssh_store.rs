@@ -95,7 +95,8 @@ impl TunnelStore {
             let old = list.iter_mut().find(|x| x.id == t.id).ok_or("Tünel bulunamadı")?;
             let same_server = old.host == t.host && old.port == t.port;
             t.host_key = old.host_key.clone().filter(|_| same_server);
-            t.has_password = old.has_password;
+            // Parola girildiği sunucuya aittir: adres değişince başkasına gönderilmesin
+            t.has_password = old.has_password && same_server && old.username == t.username;
             *old = t.clone();
             Ok(t)
         })

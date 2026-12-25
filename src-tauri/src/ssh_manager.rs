@@ -210,6 +210,10 @@ impl Manager {
                 return Err(e);
             }
             saved.has_password = true;
+        } else if !saved.has_password && !is_new {
+            // Sunucu ya da kullanıcı değişince eski parola Keychain'de de kalmasın
+            let (secrets, id) = (self.0.secrets.clone(), saved.id.clone());
+            tokio::task::spawn_blocking(move || secrets.delete(&id)).await.map_err(|e| e.to_string())??;
         }
         Ok(saved)
     }
@@ -813,6 +817,25 @@ mod tests {
         w.m.forget_password(&w.id).unwrap();
         assert!(!w.store.get(&w.id).unwrap().has_password);
         assert!(w.secrets.0.lock().unwrap().is_empty());
+    }
+
+    /// Parola yalnızca girildiği sunucu ve kullanıcı içindir
+    #[tokio::test]
+    async fn changing_server_or_user_forgets_password() {
+        for change in [
+            |t: &mut Tunnel| t.host = "localhost".into(),
+            |t: &mut Tunnel| t.port = 2222,
+            |t: &mut Tunnel| t.username = "veli".into(),
+        ] {
+            let w = ready(Options::default()).await;
+            let mut t = w.store.get(&w.id).unwrap();
+            change(&mut t);
+            assert!(!w.m.save(t.clone(), None).await.unwrap().has_password);
+            assert!(w.secrets.0.lock().unwrap().is_empty());
+            t.host = "ssh.example.com".into();
+            assert!(w.m.save(t, Some("yeni".into())).await.unwrap().has_password);
+            assert_eq!(w.secrets.get(&w.id).unwrap().as_deref(), Some("yeni"));
+        }
     }
 
     #[tokio::test]
