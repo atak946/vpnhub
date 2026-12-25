@@ -8,6 +8,9 @@ mod profiles;
 mod reconnect;
 mod settings;
 mod ssh_store;
+#[cfg(test)]
+mod ssh_test_server;
+mod ssh_tunnel;
 mod stats;
 mod totp;
 mod totp_import;
