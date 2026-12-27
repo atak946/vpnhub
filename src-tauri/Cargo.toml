@@ -25,6 +25,12 @@ sha1 = "0.10"
 # Sistem TLS'i (macOS Security.framework, Windows SChannel): rustls/ring C derleyicisi istemez
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 tauri-plugin-process = "2"
+# SSH tünelleri. ring: aws-lc-rs'in CMake/NASM ihtiyacı olmasın; eski DES ve DSA kapalı
+russh = { version = "0.67", default-features = false, features = ["ring", "rsa", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-dh", "key-ecdsa", "hash-sha1"] }
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

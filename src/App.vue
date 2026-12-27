@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Profile } from "./api";
+import type { Profile, SshTunnel } from "./api";
+import { useSshTunnels } from "./composables/useSshTunnels";
 import { useVpn } from "./composables/useVpn";
 import AppBand from "./components/AppBand.vue";
 import ConnectSheet from "./components/ConnectSheet.vue";
@@ -10,12 +11,17 @@ import LogDrawer from "./components/LogDrawer.vue";
 import ProfileCard from "./components/ProfileCard.vue";
 import ProfileEditor from "./components/ProfileEditor.vue";
 import SettingsSheet from "./components/SettingsSheet.vue";
+import SshPromptSheet from "./components/SshPromptSheet.vue";
+import SshTunnelEditor from "./components/SshTunnelEditor.vue";
+import SshTunnelList from "./components/SshTunnelList.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import SetupNotice from "./components/SetupNotice.vue";
 
 const { profiles, env, toast, flow, start, reloadProfiles } = useVpn();
 
 const editing = ref<Profile | null | undefined>(undefined); // undefined = kapalı, null = yeni
+const editingTunnel = ref<SshTunnel | null | undefined>(undefined); // undefined = kapalı, null = yeni
+const ssh = useSshTunnels();
 const logOpen = ref(false);
 const settingsOpen = ref(false);
 async function onSaved() {
@@ -34,6 +40,7 @@ function onMainAction(action: string) {
 let stop: (() => void) | undefined;
 let unlistenAction: UnlistenFn | undefined;
 onMounted(async () => {
+  void ssh.start();
   stop = await start();
   unlistenAction = await listen<string>("main-action", (e) => onMainAction(e.payload));
 });
@@ -60,7 +67,7 @@ onUnmounted(() => {
       <SetupNotice />
 
       <div class="section-head">
-        <h2>Bağlantılar</h2>
+        <h2>VPN Profilleri</h2>
         <span class="muted">{{ profiles.length }} profil · aynı anda tek bağlantı</span>
       </div>
 
@@ -75,6 +82,8 @@ onUnmounted(() => {
         <ProfileCard v-for="p in profiles" :key="p.id" :profile="p" @edit="editing = $event" />
       </div>
 
+      <SshTunnelList @add="editingTunnel = null" @edit="editingTunnel = $event" />
+
       <footer class="meta">
         <span v-if="env?.openconnect" class="mono">openconnect · {{ env.openconnect }}</span>
         <span class="meta__spacer" />
@@ -84,8 +93,16 @@ onUnmounted(() => {
     <LogDrawer :open="logOpen" @close="logOpen = false" />
 
     <ProfileEditor v-if="editing !== undefined" :profile="editing" @close="editing = undefined" @saved="onSaved" />
+    <SshTunnelEditor
+      v-if="editingTunnel !== undefined"
+      :tunnel="editingTunnel"
+      @close="editingTunnel = undefined"
+      @saved="editingTunnel = undefined"
+    />
     <SettingsSheet v-if="settingsOpen" @close="settingsOpen = false" />
     <ConnectSheet v-if="flow.session.value?.visible" :session="flow.session.value" />
+
+    <SshPromptSheet v-if="ssh.prompt.value" :key="ssh.prompt.value.prompt_id" :event="ssh.prompt.value" />
 
     <Transition name="toast">
       <div v-if="toast" class="toast" role="status" @click="toast = null">{{ toast }}</div>

@@ -7,6 +7,12 @@ mod openvpn;
 mod profiles;
 mod reconnect;
 mod settings;
+mod ssh_commands;
+mod ssh_manager;
+mod ssh_store;
+#[cfg(test)]
+mod ssh_test_server;
+mod ssh_tunnel;
 mod stats;
 mod totp;
 mod totp_import;
@@ -55,6 +61,7 @@ const LOG_POLL: Duration = Duration::from_secs(2);
 pub(crate) struct AppState {
     store: Store,
     settings_store: SettingsStore,
+    ssh: ssh_commands::Ssh,
     /// Son sağlık kontrolü sonucu (bağlı değilken None)
     health: Mutex<Option<health::Health>>,
     /// Kısayolla açılınca panelin konumlanacağı son tray ikonu konumu
@@ -563,6 +570,14 @@ fn build_menu(app: &AppHandle, profiles: &[Profile], status: Option<&Status>) ->
     if profiles.is_empty() {
         menu.append(&MenuItem::with_id(app, "noprofile", "Henüz profil yok", false, None::<&str>)?)?;
     }
+    let tunnels = app.state::<AppState>().ssh.menu_items();
+    if !tunnels.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        menu.append(&MenuItem::with_id(app, "ssh-header", "SSH Tünelleri", false, None::<&str>)?)?;
+        for (id, text) in tunnels {
+            menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;
+        }
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "show", "VPN Hub'ı Aç", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Çıkış (bağlantıyı kapatır)", true, None::<&str>)?)?;
@@ -582,6 +597,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                 }
             });
         }
+        other if app.state::<AppState>().ssh.on_menu(other) => {}
         other => {
             if let Some(pid) = other.strip_prefix("connect:") {
                 reconnect::stop(app);
@@ -728,6 +744,7 @@ fn show_main(app: AppHandle, action: Option<String>) {
 /// Çıkışta tüneli kapatır (uzantı uygulamadan bağımsız yaşadığı için açık kalmasın)
 fn quit(app: &AppHandle) {
     app.state::<AppState>().tunnel_expected.store(false, Ordering::Relaxed);
+    app.state::<AppState>().ssh.close_all();
     let _ = tunnel_client::stop();
     app.exit(0);
 }
@@ -926,7 +943,8 @@ pub fn run() {
             let dir = app.path().app_config_dir().expect("config dizini yok");
             app.manage(AppState {
                 store: Store::new(dir.clone()),
-                settings_store: SettingsStore::new(dir),
+                settings_store: SettingsStore::new(dir.clone()),
+                ssh: ssh_commands::Ssh::new(app.handle(), dir),
                 health: Mutex::new(None),
                 last_tray_anchor: Mutex::new(None),
                 pending_prompt: Mutex::new(None),
@@ -980,6 +998,7 @@ pub fn run() {
                 tunnel_client::watch_forever(|t| apply_status(&watcher, t.map(|t| to_status(&watcher, &t))));
             });
             spawn_log_poll(app.handle().clone());
+            app.state::<AppState>().ssh.start_auto();
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1025,6 +1044,16 @@ pub fn run() {
             read_totp_qr,
             forget_totp,
             get_health,
+            ssh_commands::list_ssh_tunnels,
+            ssh_commands::ssh_tunnel_states,
+            ssh_commands::save_ssh_tunnel,
+            ssh_commands::delete_ssh_tunnel,
+            ssh_commands::connect_ssh_tunnel,
+            ssh_commands::disconnect_ssh_tunnel,
+            ssh_commands::forget_ssh_password,
+            ssh_commands::reset_ssh_host_key,
+            ssh_commands::answer_ssh_prompt,
+            ssh_commands::pending_ssh_prompts,
         ])
         .build(tauri::generate_context!())
         .expect("VPN Hub başlatılamadı")

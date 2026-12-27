@@ -22,6 +22,8 @@ root servis (daemon) yok; `sudo` istemez, sistem dosyalarını değiştiren beti
 - **Menü çubuğu paneli:** sol tık; bağlan/kopar, VPN IP'si, süre, indirme/yükleme. Global kısayol: varsayılan ⌥⌘V.
 - **Split tunnel:** profil başına "sadece şu ağlar VPN'den geçsin".
 - **Alan adı bazlı DNS:** sadece belirttiğin alan adları VPN DNS'ine sorulur.
+- **SSH tünelleri:** sunucudaki bir veritabanına ya da servise bu bilgisayardaki bir porttan ulaş. VPN'den bağımsızdır,
+  birden fazlası aynı anda açık olabilir; parola Keychain'de durur, kopan tünel yeniden bağlanır.
 - **Sağlık kontrolü:** bağlıyken iç bir adrese düzenli ping atılır; tünel açık ama trafik geçmiyorsa uyarır.
 - **Bildirimler** ve kopunca **otomatik yeniden bağlanma**.
 - **Juniper/Pulse Host Checker:** openconnect'in `tncc-emulate.py` betiğiyle taklit edilir (`nc` türü; sadece macOS).
@@ -74,6 +76,12 @@ Windows'ta bilinen kısıtlar:
   - Bu bilgisayarda betik çalıştıran ya da dosya yazan satırlar (`up`, `down`, `script-security`, `log` …) içe aktarırken çıkarılır.
   - Profil metni uygulama verilerinde sadece kullanıcının okuyabileceği bir dosyada durur (`ovpn/<profil>.ovpn`); şifre Keychain'de.
   - Sadece `dev tun` (katman 3). Harici PKI / akıllı kart desteklenmiyor.
+- **SSH tüneli:** **+ Tünel** ile sunucu (`ssh.example.com`), kullanıcı adı, parola ve port yönlendirmelerini gir. Örneğin
+  yerel port `15432`, hedef `10.0.0.5:5432` ise veritabanına `127.0.0.1:15432` adresinden bağlanırsın.
+  - Hedef adres, SSH sunucusunun gördüğü adrestir. Yerel port 1024-65535 arasında olmalı.
+  - Parolayı boş bırakırsan bağlanırken sorulur. Kaydedilmeyen parolayla açılan tünel kopunca kendiliğinden bağlanamaz.
+  - Sadece parolayla giriş (ve sunucunun sorduğu ek kod) desteklenir; SSH anahtarı ve `~/.ssh/config` kullanılmaz.
+  - Windows'ta henüz denenmedi.
 - **Gelişmiş (profil):** split tunnel ağları (CIDR), VPN DNS alan adları, sağlık kontrolü adresi, TOTP anahtarı.
 
 ## Güvenlik modeli
@@ -91,6 +99,14 @@ Windows'ta bilinen kısıtlar:
 - **Cookie:** Komut satırı argümanlarına ve loglara yazılmaz; loglarda maskelenir.
 - **OpenVPN:** Profil, şifre ve OTP cevabı uzantıya tünel başlatma seçenekleriyle gider; OpenVPN 3 çekirdeği
   uzantının içinde çalışır, sistem ayarlarına kendisi dokunmaz (adres, rota ve DNS'i uzantı Apple'ın API'siyle uygular).
+
+### SSH tünelleri
+
+- SSH istemcisi uygulamanın içindedir ([russh](https://github.com/Eugeny/russh)); kullanıcı yetkisinde çalışır, `~/.ssh`'a dokunmaz.
+- Parola Keychain'de durur ve sadece girildiği sunucuya gönderilir: adres, port ya da kullanıcı değişince silinir.
+- Sunucunun parmak izi ilk bağlantıda onaylatılır, parola onaydan önce gönderilmez. Kimlik sonradan değişirse bağlantı reddedilir.
+- Yerel portlar sadece `127.0.0.1`'i dinler; ağdaki başka cihazlar erişemez, bu bilgisayardaki programlar erişebilir.
+- Tünel tanımları (sunucu, kullanıcı, portlar) uygulama verilerindeki `tunnels.json` dosyasında durur; parola orada yoktur.
 
 ### Windows
 
@@ -123,7 +139,7 @@ VPN Hub.app
 | Dizin | İçerik |
 |---|---|
 | `src/` | Vue 3 arayüzü: ana pencere, menü çubuğu paneli, bağlantı akışı |
-| `src-tauri/` | Rust: kimlik doğrulama (`auth.rs`), TOTP, profiller ve Keychain, uzantı istemcisi (`tunnel_client.rs`), güncelleme |
+| `src-tauri/` | Rust: kimlik doğrulama (`auth.rs`), TOTP, profiller ve Keychain, SSH tünelleri (`ssh_*.rs`), uzantı istemcisi (`tunnel_client.rs`), güncelleme |
 | `proto/` | Ortak tipler ve doğrulama (CIDR, alan adı, `.ovpn` profili) |
 | `ovpn/` | OpenVPN 3 çekirdeği sarmalayıcısı (C API `ovpnglue.h`), Windows'ta `vpnhub-ovpn.exe`; bağımlılık betikleri |
 | `macos-ne/` | Xcode projesi (`xcodegen`): ağ uzantısı (`Tunnel/`) ve kontrol aracı (`Host/`) |

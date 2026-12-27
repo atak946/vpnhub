@@ -67,3 +67,16 @@ LGPL kapsamındaki DLL'ler ayrı dosyalardır ve değiştirilmiş sürümleriyle
 | Kütüphane | Lisans | Kaynak |
 |---|---|---|
 | jsQR | Apache-2.0 | https://github.com/cozmo/jsQR |
+
+## SSH tünelleri (tüm platformlar)
+
+SSH istemcisi [russh](https://github.com/Eugeny/russh) ve bağımlılıkları uygulamaya statik olarak bağlıdır.
+
+| Kütüphane | Lisans | Kaynak |
+|---|---|---|
+| `russh`, `russh-cryptovec`, `russh-util` | Apache-2.0 | https://crates.io |
+| `ring` | Apache-2.0 AND ISC | https://crates.io |
+| `aes`, `base16ct`, `base64ct`, `cipher`, `cmov`, `cpubits`, `crypto-bigint`, `crypto-primes`, `ctr`, `ctutils`, `delegate`, `der`, `ecdsa`, `ed25519`, `elliptic-curve`, `enum_dispatch`, `ff`, `futures`, `group`, `hex-literal`, `hkdf`, `inout`, `num-bigint`, `num-integer`, `p256`, `p384`, `p521`, `pem-rfc7468`, `pkcs1`, `pkcs8`, `primefield`, `primeorder`, `rfc6979`, `rsa`, `sec1`, `signature`, `spki`, `ssh-cipher`, `ssh-derive`, `ssh-encoding`, `ssh-key`, `wnaf` | Apache-2.0 OR MIT | https://crates.io |
+| `curve25519-dalek`, `ed25519-dalek` | BSD-3-Clause | https://crates.io |
+| `untrusted` | ISC | https://crates.io |
+| `data-encoding`, `tokio-macros` | MIT | https://crates.io |
